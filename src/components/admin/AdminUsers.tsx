@@ -19,16 +19,29 @@ import {
   Mail,
   MapPin,
   Calendar,
-  Lock
+  Lock,
+  LogIn,
+  UserPlus,
+  Plus,
+  Upload,
+  FileText,
+  Download,
+  Save,
+  FileCheck,
+  Send,
+  MessageSquare
 } from 'lucide-react';
 import { adminStore } from './adminStore';
-import { AdminUserRecord, UserStatus } from './AdminTypes';
+import { AdminUserRecord, UserStatus, DocumentCategory } from './AdminTypes';
+import { ALL_INDIAN_STATES, getDistrictsForState } from '../../data/indiaStatesDistricts';
+import { compressImageFile } from '../../utils/imageCompressor';
 
 interface AdminUsersProps {
   darkMode: boolean;
+  onImpersonateUser?: (user: AdminUserRecord) => void;
 }
 
-export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
+export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateUser }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [selectedUser, setSelectedUser] = useState<AdminUserRecord | null>(null);
@@ -36,6 +49,21 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
   const [resetModalUser, setResetModalUser] = useState<AdminUserRecord | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
+
+  // Tab & Upload States for Selected User Modal
+  const [profileModalTab, setProfileModalTab] = useState<'view' | 'edit' | 'documents'>('view');
+  const [docCategory, setDocCategory] = useState<DocumentCategory>('Certificates');
+  const [docFileName, setDocFileName] = useState('');
+  const [docFileDataUrl, setDocFileDataUrl] = useState('');
+  const [docFileSize, setDocFileSize] = useState('');
+  const [docUploadSuccess, setDocUploadSuccess] = useState(false);
+
+  // Send Personal Message State
+  const [sendMessageUser, setSendMessageUser] = useState<AdminUserRecord | null>(null);
+  const [msgTitle, setMsgTitle] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgPriority, setMsgPriority] = useState<'High' | 'Medium' | 'Low'>('High');
+  const [msgSuccess, setMsgSuccess] = useState(false);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -103,7 +131,27 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="px-3 py-1 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-xs font-bold rounded-xl">
+          <button
+            onClick={() =>
+              setEditUser({
+                id: `USR-${Math.floor(1000 + Math.random() * 9000)}`,
+                name: '',
+                email: '',
+                mobile: '',
+                status: 'Active',
+                registrationDate: new Date().toISOString().split('T')[0],
+                lastLogin: 'Just now',
+                district: 'Khordha',
+                state: 'Odisha'
+              })
+            }
+            className="px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 flex items-center gap-2 transition-all cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>+ Add New Citizen</span>
+          </button>
+
+          <span className="px-3 py-2 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-xs font-bold rounded-xl hidden sm:inline-block">
             Total Users: {users.length}
           </span>
         </div>
@@ -201,9 +249,9 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
                       darkMode ? 'hover:bg-[#1C2541]/50' : 'hover:bg-slate-50'
                     }`}
                   >
-                    <td className="p-3.5 pl-5">
+                    <td className="p-3.5 pl-5 cursor-pointer group" onClick={() => setSelectedUser(u)}>
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center border border-blue-400/30 shrink-0">
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center border border-blue-400/30 shrink-0 group-hover:scale-105 transition-transform">
                           {u.photoUrl ? (
                             <img src={u.photoUrl} alt={u.name} className="w-full h-full object-cover rounded-xl" />
                           ) : (
@@ -211,7 +259,9 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
                           )}
                         </div>
                         <div>
-                          <p className="font-bold text-slate-100">{u.name}</p>
+                          <p className="font-bold text-slate-100 group-hover:text-amber-400 transition-colors flex items-center gap-1.5">
+                            <span>{u.name}</span>
+                          </p>
                           <p className="text-[11px] text-slate-400">{u.email}</p>
                         </div>
                       </div>
@@ -235,19 +285,26 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
                     <td className="p-3.5 pr-5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setSelectedUser(u)}
-                          title="View Details"
-                          className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 cursor-pointer"
+                          onClick={() => {
+                            setSelectedUser(u);
+                          }}
+                          title="View Profile & Edit / Login"
+                          className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500/20 to-teal-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 font-black text-[10px] cursor-pointer flex items-center gap-1 shrink-0 shadow-sm"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>Login & Profile</span>
                         </button>
 
                         <button
-                          onClick={() => setEditUser(u)}
-                          title="Edit User"
+                          onClick={() => {
+                            setSendMessageUser(u);
+                            setMsgTitle('');
+                            setMsgBody('');
+                          }}
+                          title="Send Personal Message / Notification"
                           className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 cursor-pointer"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
+                          <Send className="w-3.5 h-3.5" />
                         </button>
 
                         <button
@@ -310,77 +367,577 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
         </div>
       )}
 
-      {/* View User Modal */}
+      {/* View/Edit User & Documents Modal */}
       {selectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
           <div
-            className={`w-full max-w-lg rounded-2xl border p-6 space-y-5 shadow-2xl ${
+            className={`w-full max-w-2xl max-h-[90vh] rounded-2xl border p-6 flex flex-col space-y-4 shadow-2xl overflow-hidden ${
               darkMode ? 'bg-[#0B132B] border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
             }`}
           >
-            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3 shrink-0">
               <div className="flex items-center gap-2">
                 <Shield className="w-5 h-5 text-amber-400" />
-                <h3 className="font-bold text-sm">Citizen Details Card</h3>
+                <h3 className="font-black text-sm">Citizen Profile & Document Manager</h3>
               </div>
-              <button onClick={() => setSelectedUser(null)} className="p-1 text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
+              <button onClick={() => { setSelectedUser(null); setProfileModalTab('view'); }} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-4 text-xs">
-              <div className="flex items-center gap-4 p-3 bg-[#1C2541]/40 rounded-xl border border-slate-800">
-                <div className="w-12 h-12 rounded-xl bg-blue-600 text-white font-bold text-lg flex items-center justify-center">
-                  {selectedUser.name.charAt(0)}
+            {/* Navigation Tabs */}
+            <div className="flex items-center gap-2 border-b border-slate-800 pb-2 shrink-0">
+              <button
+                onClick={() => setProfileModalTab('view')}
+                className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                  profileModalTab === 'view'
+                    ? 'bg-blue-600 text-white shadow-md'
+                    : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Profile Details</span>
+              </button>
+
+              <button
+                onClick={() => setProfileModalTab('edit')}
+                className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                  profileModalTab === 'edit'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit Profile</span>
+              </button>
+
+              <button
+                onClick={() => setProfileModalTab('documents')}
+                className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                  profileModalTab === 'documents'
+                    ? 'bg-emerald-600 text-white shadow-md'
+                    : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload & Manage Documents</span>
+              </button>
+            </div>
+
+            {/* User Info Header Banner */}
+            <div className="flex items-center justify-between p-3 bg-[#1C2541]/60 rounded-xl border border-slate-800 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-blue-600 text-white font-bold text-base flex items-center justify-center shrink-0">
+                  {selectedUser.photoUrl ? (
+                    <img src={selectedUser.photoUrl} alt={selectedUser.name} className="w-full h-full object-cover rounded-xl" />
+                  ) : (
+                    selectedUser.name.charAt(0)
+                  )}
                 </div>
                 <div>
                   <h4 className="font-black text-sm text-slate-100">{selectedUser.name}</h4>
-                  <p className="text-slate-400">{selectedUser.email}</p>
-                  <span className="inline-block mt-1 px-2 py-0.5 text-[10px] font-bold bg-emerald-500/20 text-emerald-400 rounded-full">
-                    {selectedUser.status}
-                  </span>
+                  <p className="text-slate-400 text-xs">{selectedUser.email} | Mobile: {selectedUser.mobile || 'N/A'}</p>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
-                  <span className="text-slate-400 font-bold block flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5 text-blue-400" /> Mobile Number
-                  </span>
-                  <p className="font-bold text-slate-200">{selectedUser.mobile || 'Not provided'}</p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
-                  <span className="text-slate-400 font-bold block flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-amber-400" /> Registration Date
-                  </span>
-                  <p className="font-bold text-slate-200">{selectedUser.registrationDate}</p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
-                  <span className="text-slate-400 font-bold block flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-purple-400" /> Location / District
-                  </span>
-                  <p className="font-bold text-slate-200">
-                    {selectedUser.district ? `${selectedUser.district}, ${selectedUser.state}` : 'India'}
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
-                  <span className="text-slate-400 font-bold block flex items-center gap-1">
-                    <Lock className="w-3.5 h-3.5 text-emerald-400" /> Aadhaar Verification
-                  </span>
-                  <p className="font-bold text-slate-200">
-                    {selectedUser.aadhaarNumber ? `XXXX-XXXX-${selectedUser.aadhaarNumber.slice(-4)}` : 'Verified'}
-                  </p>
-                </div>
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-0.5 text-[10px] font-black bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
+                  {selectedUser.status}
+                </span>
+                <span className="px-2.5 py-0.5 text-[10px] font-black bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">
+                  ID: {selectedUser.id}
+                </span>
               </div>
             </div>
 
-            <div className="pt-2 flex justify-end">
+            {/* TAB 1: VIEW PROFILE */}
+            {profileModalTab === 'view' && (
+              <div className="space-y-4 text-xs overflow-y-auto pr-1 flex-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block flex items-center gap-1">
+                      <Phone className="w-3.5 h-3.5 text-blue-400" /> Mobile Number
+                    </span>
+                    <p className="font-bold text-slate-200">{selectedUser.mobile || 'Not provided'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 text-amber-400" /> Reg Date / DOB
+                    </span>
+                    <p className="font-bold text-slate-200">
+                      {selectedUser.dob ? `DOB: ${selectedUser.dob}` : selectedUser.registrationDate}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Father's Name</span>
+                    <p className="font-bold text-slate-200">{selectedUser.fatherName || 'N/A'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Mother's Name</span>
+                    <p className="font-bold text-slate-200">{selectedUser.motherName || 'N/A'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-purple-400" /> District & State
+                    </span>
+                    <p className="font-bold text-slate-200">
+                      {selectedUser.district ? `${selectedUser.district}, ${selectedUser.state || 'Odisha'}` : 'Odisha, India'}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block flex items-center gap-1">
+                      <Lock className="w-3.5 h-3.5 text-emerald-400" /> Aadhaar / PAN
+                    </span>
+                    <p className="font-bold text-slate-200">
+                      {selectedUser.aadhaarNumber ? `Aadhaar: ${selectedUser.aadhaarNumber}` : 'Aadhaar Verified'}
+                      {selectedUser.panNumber ? ` | PAN: ${selectedUser.panNumber}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Gender</span>
+                    <p className="font-bold text-slate-200">{selectedUser.gender || 'Male'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Academic Stream</span>
+                    <p className="font-bold text-amber-300">{selectedUser.stream || 'Arts / Science'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Qualification</span>
+                    <p className="font-bold text-cyan-300">{selectedUser.qualification || 'Graduation'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Category / Caste</span>
+                    <p className="font-bold text-purple-300">{selectedUser.casteCategory || 'General / OBC'}</p>
+                  </div>
+
+                  <div className="col-span-2 sm:col-span-3 p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
+                    <span className="text-slate-400 font-bold block">Full Address</span>
+                    <p className="font-bold text-slate-200">{selectedUser.fullAddress || 'At/PO - Khordha, Odisha'} {selectedUser.pincode ? `- ${selectedUser.pincode}` : ''}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: EDIT PROFILE FORM */}
+            {profileModalTab === 'edit' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  adminStore.saveUser(selectedUser);
+                  setProfileModalTab('view');
+                }}
+                className="space-y-3 text-xs overflow-y-auto pr-1 flex-1"
+              >
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    value={selectedUser.name}
+                    onChange={(e) => setSelectedUser({ ...selectedUser, name: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Email Address *</label>
+                    <input
+                      type="email"
+                      value={selectedUser.email}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, email: e.target.value })}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Mobile Number</label>
+                    <input
+                      type="text"
+                      value={selectedUser.mobile}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, mobile: e.target.value })}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Father's Name</label>
+                    <input
+                      type="text"
+                      value={selectedUser.fatherName || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, fatherName: e.target.value })}
+                      placeholder="Father's Name"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Mother's Name</label>
+                    <input
+                      type="text"
+                      value={selectedUser.motherName || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, motherName: e.target.value })}
+                      placeholder="Mother's Name"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Gender</label>
+                    <select
+                      value={selectedUser.gender || 'Male'}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, gender: e.target.value })}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                    >
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Date of Birth</label>
+                    <input
+                      type="date"
+                      value={selectedUser.dob || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, dob: e.target.value })}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">State</label>
+                    <select
+                      value={selectedUser.state || ''}
+                      onChange={(e) => {
+                        const st = e.target.value;
+                        const dists = getDistrictsForState(st);
+                        const currentDist = selectedUser.district || '';
+                        const newDist = dists.includes(currentDist) ? currentDist : '';
+                        setSelectedUser({ ...selectedUser, state: st, district: newDist });
+                      }}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                    >
+                      <option value="">-- Select State --</option>
+                      {ALL_INDIAN_STATES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">District</label>
+                    <select
+                      value={selectedUser.district || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, district: e.target.value })}
+                      disabled={!selectedUser.state}
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="">
+                        {selectedUser.state ? '-- Select District --' : '-- Select State First --'}
+                      </option>
+                      {getDistrictsForState(selectedUser.state || '').map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Pincode</label>
+                    <input
+                      type="text"
+                      value={selectedUser.pincode || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, pincode: e.target.value })}
+                      placeholder="e.g. 751001"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Full Address</label>
+                  <textarea
+                    rows={2}
+                    value={selectedUser.fullAddress || ''}
+                    onChange={(e) => setSelectedUser({ ...selectedUser, fullAddress: e.target.value })}
+                    placeholder="Village/Town, Post Office, Police Station..."
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium resize-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Stream</label>
+                    <input
+                      type="text"
+                      value={selectedUser.stream || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, stream: e.target.value })}
+                      placeholder="e.g. Arts, Science"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Qualification</label>
+                    <input
+                      type="text"
+                      value={selectedUser.qualification || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, qualification: e.target.value })}
+                      placeholder="e.g. Graduation"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Caste Category</label>
+                    <input
+                      type="text"
+                      value={selectedUser.casteCategory || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, casteCategory: e.target.value })}
+                      placeholder="e.g. OBC, General"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">Aadhaar Number</label>
+                    <input
+                      type="text"
+                      value={selectedUser.aadhaarNumber || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, aadhaarNumber: e.target.value })}
+                      placeholder="12 digit Aadhaar"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-300 mb-1">PAN Number</label>
+                    <input
+                      type="text"
+                      value={selectedUser.panNumber || ''}
+                      onChange={(e) => setSelectedUser({ ...selectedUser, panNumber: e.target.value })}
+                      placeholder="10 digit PAN"
+                      className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Account Status</label>
+                  <select
+                    value={selectedUser.status}
+                    onChange={(e) => setSelectedUser({ ...selectedUser, status: e.target.value as UserStatus })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Blocked">Blocked</option>
+                    <option value="Pending Verification">Pending Verification</option>
+                  </select>
+                </div>
+
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>Save Profile Changes</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 3: USER DOCUMENTS & UPLOAD */}
+            {profileModalTab === 'documents' && (
+              <div className="space-y-4 text-xs overflow-y-auto pr-1 flex-1">
+                {/* Document Upload Card */}
+                <div className="p-4 bg-[#1C2541]/80 rounded-2xl border border-slate-700/60 space-y-3">
+                  <h4 className="font-extrabold text-sm text-slate-100 flex items-center gap-2">
+                    <Upload className="w-4 h-4 text-emerald-400" />
+                    <span>Upload New Document for {selectedUser.name}</span>
+                  </h4>
+
+                  {docUploadSuccess && (
+                    <div className="p-2.5 bg-emerald-500/20 border border-emerald-500/30 rounded-xl text-emerald-400 font-bold flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Document uploaded successfully for this user!</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-300 mb-1">Document Category</label>
+                      <select
+                        value={docCategory}
+                        onChange={(e) => setDocCategory(e.target.value as DocumentCategory)}
+                        className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#0B132B] outline-none text-slate-100 font-medium cursor-pointer"
+                      >
+                        <option value="Aadhaar">Aadhaar Card</option>
+                        <option value="PAN">PAN Card</option>
+                        <option value="Passport Photo">Passport Photo</option>
+                        <option value="Signature">Signature</option>
+                        <option value="Thumb Impression">Thumb Impression</option>
+                        <option value="Certificates">Certificates & Educational Marksheets</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-300 mb-1">Select File</label>
+                      <input
+                        type="file"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setDocFileName(file.name);
+                            const { dataUrl, sizeKb } = await compressImageFile(file, 800, 0.75);
+                            const formattedSize = file.size > 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${sizeKb} KB`;
+                            setDocFileSize(formattedSize);
+                            setDocFileDataUrl(dataUrl);
+                            e.target.value = '';
+                          }
+                        }}
+                        className="w-full p-2 rounded-xl border border-slate-700 bg-[#0B132B] text-slate-300 text-xs font-medium file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {docFileName && (
+                    <div className="p-2.5 bg-slate-900/60 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-200 truncate max-w-xs">Selected: {docFileName} ({docFileSize})</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          adminStore.addDocument({
+                            id: `DOC-${Date.now()}`,
+                            userId: selectedUser.id,
+                            userName: selectedUser.name,
+                            userEmail: selectedUser.email,
+                            category: docCategory,
+                            fileName: docFileName,
+                            fileUrl: docFileDataUrl || 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?w=600&auto=format&fit=crop&q=80',
+                            fileSize: docFileSize || '250 KB',
+                            uploadDate: new Date().toISOString().split('T')[0],
+                            status: 'Verified',
+                          });
+                          setDocUploadSuccess(true);
+                          setDocFileName('');
+                          setDocFileDataUrl('');
+                          setDocFileSize('');
+                          setTimeout(() => setDocUploadSuccess(false), 2000);
+                        }}
+                        className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Confirm & Upload</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* List of Uploaded Documents for User */}
+                <div>
+                  <h4 className="font-extrabold text-xs text-slate-300 mb-2 flex items-center justify-between">
+                    <span>Uploaded Documents for User ({adminStore.getDocuments().filter(d => d.userId === selectedUser.id || d.userEmail === selectedUser.email).length})</span>
+                  </h4>
+
+                  {adminStore.getDocuments().filter(d => d.userId === selectedUser.id || d.userEmail === selectedUser.email).length === 0 ? (
+                    <div className="p-6 text-center border border-dashed border-slate-700/60 rounded-2xl bg-slate-900/20">
+                      <FileText className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                      <p className="text-slate-400 font-bold text-xs">No documents uploaded for this user yet.</p>
+                      <p className="text-slate-500 text-[11px] mt-0.5">Use the upload tool above to upload Aadhaar, PAN, Photo, Signature or Marksheets.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {adminStore.getDocuments().filter(d => d.userId === selectedUser.id || d.userEmail === selectedUser.email).map((doc) => (
+                        <div key={doc.id} className="p-3 bg-slate-900/50 rounded-xl border border-slate-800 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center font-bold shrink-0 border border-blue-500/20">
+                              <FileText className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-extrabold text-slate-100 text-xs">{doc.fileName}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                  {doc.category}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                Uploaded on {doc.uploadDate} • Size: {doc.fileSize}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                              {doc.status}
+                            </span>
+                            <a
+                              href={doc.fileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 cursor-pointer"
+                              title="View / Download"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                            <button
+                              onClick={() => adminStore.deleteDocument(doc.id)}
+                              className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                              title="Delete Document"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Actions Bar */}
+            <div className="pt-3 border-t border-slate-700/40 flex items-center justify-between shrink-0">
               <button
-                onClick={() => setSelectedUser(null)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl cursor-pointer"
+                onClick={() => {
+                  const u = selectedUser;
+                  setSelectedUser(null);
+                  setProfileModalTab('view');
+                  if (onImpersonateUser && u) {
+                    onImpersonateUser(u);
+                  }
+                }}
+                className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Login as {selectedUser.name}</span>
+              </button>
+
+              <button
+                onClick={() => { setSelectedUser(null); setProfileModalTab('view'); }}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl cursor-pointer"
               >
                 Close
               </button>
@@ -394,56 +951,246 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
           <form
             onSubmit={handleSaveEdit}
-            className={`w-full max-w-md rounded-2xl border p-6 space-y-4 shadow-2xl ${
+            className={`w-full max-w-lg max-h-[90vh] rounded-2xl border p-6 flex flex-col space-y-4 shadow-2xl overflow-hidden ${
               darkMode ? 'bg-[#0B132B] border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
             }`}
           >
-            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
-              <h3 className="font-bold text-sm">Edit User Profile</h3>
-              <button type="button" onClick={() => setEditUser(null)} className="p-1 text-slate-400 hover:text-white">
+            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3 shrink-0">
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                {users.some((u) => u.id === editUser.id) ? (
+                  <>
+                    <Edit3 className="w-4 h-4 text-amber-400" />
+                    <span>Edit User Profile</span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-4 h-4 text-emerald-400" />
+                    <span>Add New Citizen ID</span>
+                  </>
+                )}
+              </h3>
+              <button type="button" onClick={() => setEditUser(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs overflow-y-auto pr-1 flex-1">
               <div>
-                <label className="block font-bold text-slate-300 mb-1">Full Name</label>
+                <label className="block font-bold text-slate-300 mb-1">Full Name *</label>
                 <input
                   type="text"
                   value={editUser.name}
                   onChange={(e) => setEditUser({ ...editUser, name: e.target.value })}
                   className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  placeholder="Citizen Full Name"
                   required
                 />
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-300 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  value={editUser.email}
-                  onChange={(e) => setEditUser({ ...editUser, email: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    value={editUser.email}
+                    onChange={(e) => setEditUser({ ...editUser, email: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    placeholder="user@example.com"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Mobile Number</label>
+                  <input
+                    type="text"
+                    value={editUser.mobile}
+                    onChange={(e) => setEditUser({ ...editUser, mobile: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                    placeholder="10-digit mobile"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Father's Name</label>
+                  <input
+                    type="text"
+                    value={editUser.fatherName || ''}
+                    onChange={(e) => setEditUser({ ...editUser, fatherName: e.target.value })}
+                    placeholder="Father's Name"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Mother's Name</label>
+                  <input
+                    type="text"
+                    value={editUser.motherName || ''}
+                    onChange={(e) => setEditUser({ ...editUser, motherName: e.target.value })}
+                    placeholder="Mother's Name"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Gender</label>
+                  <select
+                    value={editUser.gender || 'Male'}
+                    onChange={(e) => setEditUser({ ...editUser, gender: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={editUser.dob || ''}
+                    onChange={(e) => setEditUser({ ...editUser, dob: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">State</label>
+                  <select
+                    value={editUser.state || ''}
+                    onChange={(e) => {
+                      const st = e.target.value;
+                      const dists = getDistrictsForState(st);
+                      const currentDist = editUser.district || '';
+                      const newDist = dists.includes(currentDist) ? currentDist : '';
+                      setEditUser({ ...editUser, state: st, district: newDist });
+                    }}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                  >
+                    <option value="">-- Select State --</option>
+                    {ALL_INDIAN_STATES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">District</label>
+                  <select
+                    value={editUser.district || ''}
+                    onChange={(e) => setEditUser({ ...editUser, district: e.target.value })}
+                    disabled={!editUser.state}
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <option value="">
+                      {editUser.state ? '-- Select District --' : '-- Select State First --'}
+                    </option>
+                    {getDistrictsForState(editUser.state || '').map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Pincode</label>
+                  <input
+                    type="text"
+                    value={editUser.pincode || ''}
+                    onChange={(e) => setEditUser({ ...editUser, pincode: e.target.value })}
+                    placeholder="e.g. 751001"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-300 mb-1">Mobile Number</label>
-                <input
-                  type="text"
-                  value={editUser.mobile}
-                  onChange={(e) => setEditUser({ ...editUser, mobile: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                <label className="block font-bold text-slate-300 mb-1">Full Address</label>
+                <textarea
+                  rows={2}
+                  value={editUser.fullAddress || ''}
+                  onChange={(e) => setEditUser({ ...editUser, fullAddress: e.target.value })}
+                  placeholder="Village/Town, Post Office, Police Station..."
+                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium resize-none"
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Stream</label>
+                  <input
+                    type="text"
+                    value={editUser.stream || ''}
+                    onChange={(e) => setEditUser({ ...editUser, stream: e.target.value })}
+                    placeholder="e.g. Arts, Science"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Qualification</label>
+                  <input
+                    type="text"
+                    value={editUser.qualification || ''}
+                    onChange={(e) => setEditUser({ ...editUser, qualification: e.target.value })}
+                    placeholder="e.g. Graduation"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Caste Category</label>
+                  <input
+                    type="text"
+                    value={editUser.casteCategory || ''}
+                    onChange={(e) => setEditUser({ ...editUser, casteCategory: e.target.value })}
+                    placeholder="e.g. OBC, General"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">Aadhaar Number</label>
+                  <input
+                    type="text"
+                    value={editUser.aadhaarNumber || ''}
+                    onChange={(e) => setEditUser({ ...editUser, aadhaarNumber: e.target.value })}
+                    placeholder="12 digit Aadhaar"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-300 mb-1">PAN Number</label>
+                  <input
+                    type="text"
+                    value={editUser.panNumber || ''}
+                    onChange={(e) => setEditUser({ ...editUser, panNumber: e.target.value })}
+                    placeholder="10 digit PAN"
+                    className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block font-bold text-slate-300 mb-1">Status</label>
+                <label className="block font-bold text-slate-300 mb-1">Account Status</label>
                 <select
                   value={editUser.status}
                   onChange={(e) => setEditUser({ ...editUser, status: e.target.value as UserStatus })}
-                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
                 >
                   <option value="Active">Active</option>
                   <option value="Blocked">Blocked</option>
@@ -452,17 +1199,17 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
               </div>
             </div>
 
-            <div className="pt-3 flex justify-end gap-2">
+            <div className="pt-3 border-t border-slate-700/40 flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setEditUser(null)}
-                className="px-4 py-2 bg-slate-800 text-slate-300 hover:text-white rounded-xl font-bold text-xs"
+                className="px-4 py-2 bg-slate-800 text-slate-300 hover:text-white rounded-xl font-bold text-xs cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold text-xs cursor-pointer"
+                className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-xs cursor-pointer shadow-md"
               >
                 Save Changes
               </button>
@@ -535,6 +1282,126 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode }) => {
               </div>
             )}
           </form>
+        </div>
+      )}
+
+      {/* Send Personal Message Modal */}
+      {sendMessageUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className={`w-full max-w-lg rounded-2xl border p-6 flex flex-col space-y-4 shadow-2xl ${
+            darkMode ? 'bg-[#0B132B] border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
+          }`}>
+            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
+              <div className="flex items-center gap-2">
+                <Send className="w-5 h-5 text-amber-400" />
+                <h3 className="font-extrabold text-sm">Send Personal Message / Notification</h3>
+              </div>
+              <button onClick={() => setSendMessageUser(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-900/50 rounded-xl border border-slate-800 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-bold flex items-center justify-center shrink-0">
+                {sendMessageUser.name.charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <p className="font-bold text-xs text-slate-200">Recipient: {sendMessageUser.name}</p>
+                <p className="text-[11px] text-slate-400">{sendMessageUser.email} | Mobile: {sendMessageUser.mobile || 'N/A'}</p>
+              </div>
+            </div>
+
+            {msgSuccess && (
+              <div className="p-3 bg-emerald-500/20 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Notification & Personal message sent successfully to {sendMessageUser.name}!</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!msgTitle.trim() || !msgBody.trim()) return;
+
+                adminStore.saveNotification({
+                  id: `NTF-${Date.now().toString().slice(-6)}`,
+                  title: msgTitle.trim(),
+                  message: msgBody.trim(),
+                  notificationType: 'Personal Message',
+                  targetAudience: 'Selected Users',
+                  targetMode: 'Single User',
+                  targetValue: sendMessageUser.id,
+                  priority: msgPriority,
+                  sentDate: new Date().toISOString(),
+                  status: 'Sent',
+                  createdBy: 'Super Admin',
+                });
+
+                setMsgSuccess(true);
+                setTimeout(() => {
+                  setMsgSuccess(false);
+                  setSendMessageUser(null);
+                  setMsgTitle('');
+                  setMsgBody('');
+                }, 1500);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">Message Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Document Verification Needed / Status Update"
+                  value={msgTitle}
+                  onChange={(e) => setMsgTitle(e.target.value)}
+                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">Message Body *</label>
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Write your personal message to this citizen..."
+                  value={msgBody}
+                  onChange={(e) => setMsgBody(e.target.value)}
+                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">Priority Level</label>
+                <select
+                  value={msgPriority}
+                  onChange={(e) => setMsgPriority(e.target.value as any)}
+                  className="w-full p-2.5 rounded-xl border border-slate-700 bg-[#1C2541] outline-none text-slate-100 font-medium cursor-pointer"
+                >
+                  <option value="High">High Priority</option>
+                  <option value="Medium">Medium Priority</option>
+                  <option value="Low">Low Priority</option>
+                </select>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSendMessageUser(null)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl shadow-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Send Notification Now</span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

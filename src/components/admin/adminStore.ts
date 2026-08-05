@@ -7,7 +7,13 @@ import {
   AdminAccountRecord,
   AdminSystemSettings,
   AdminActivityLog,
+  TransactionRecord,
+  MaintenanceTaskRecord,
+  MaintenanceStaffRecord,
+  MaintenanceTaskStatus,
 } from './AdminTypes';
+import { db } from '../../lib/firebase';
+import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 
 const STORAGE_KEYS = {
   USERS: 'sff_admin_users',
@@ -18,12 +24,19 @@ const STORAGE_KEYS = {
   ADMINS: 'sff_admin_accounts',
   SETTINGS: 'sff_admin_settings',
   LOGS: 'sff_admin_activity_logs',
+  TRANSACTIONS: 'sff_admin_transactions',
+  MAINTENANCE_TASKS: 'sff_admin_maintenance_tasks',
+  MAINTENANCE_STAFF: 'sff_admin_maintenance_staff',
 };
 
 // Initial default settings if empty
 const DEFAULT_SETTINGS: AdminSystemSettings = {
   appName: 'SELF FILL FORMS (SFF)',
   appLogoUrl: '/sff-logo.svg',
+  paymentQrUrl: '/phonepe-qr.svg',
+  paymentUpiId: 'selffillforms@upi',
+  paymentMerchantName: 'DEEPAK YADAV',
+  paymentInstructions: 'Scan official PhonePe QR code to complete service charge payment instantly.',
   themeMode: 'dark',
   smtpHost: 'mail.gov.in',
   smtpPort: '587',
@@ -34,6 +47,14 @@ const DEFAULT_SETTINGS: AdminSystemSettings = {
   maintenanceMode: false,
   autoBackupInterval: 'Daily',
   lastBackupTimestamp: new Date().toISOString(),
+  splashEnabled: true,
+  splashImageUrl: '/sff-logo.svg',
+  splashDurationSeconds: 3,
+  razorpayEnabled: true,
+  razorpayMode: 'test',
+  razorpayKeyId: '',
+  razorpayKeySecret: '',
+  razorpayWebhookSecret: '',
 };
 
 // Default system super admin if none present
@@ -49,10 +70,178 @@ const DEFAULT_ADMINS: AdminAccountRecord[] = [
   },
 ];
 
+// Default System Services
+export const DEFAULT_SERVICES: AdminServiceRecord[] = [
+  {
+    id: 'SRV-001',
+    title: 'Income Certificate',
+    category: 'Revenue & Certificates',
+    description: 'Official Tehsil / Revenue income verification certificate for scholarship and welfare schemes.',
+    iconName: 'FileText',
+    processingDays: 7,
+    fee: '₹30',
+    enabled: true,
+    totalSubmissions: 42,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-002',
+    title: 'Caste Certificate',
+    category: 'Revenue & Certificates',
+    description: 'Official community category verification certificate (SC/ST/OBC/SEBC/General).',
+    iconName: 'FileCheck',
+    processingDays: 7,
+    fee: '₹30',
+    enabled: true,
+    totalSubmissions: 38,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-003',
+    title: 'Residence Certificate',
+    category: 'Revenue & Certificates',
+    description: 'Official domicile & permanent resident certificate issued by District Revenue Office.',
+    iconName: 'Home',
+    processingDays: 7,
+    fee: '₹30',
+    enabled: true,
+    totalSubmissions: 56,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-004',
+    title: 'Pan Card',
+    category: 'Tax & Identity',
+    description: 'New NSDL / UTITSL Permanent Account Number (PAN) Card application and correction.',
+    iconName: 'CreditCard',
+    processingDays: 10,
+    fee: '₹150',
+    enabled: true,
+    totalSubmissions: 89,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-005',
+    title: 'Driving License',
+    category: 'Transport & Driving',
+    description: 'Learner & Permanent RTO Driving License online application filing and slot booking.',
+    iconName: 'Car',
+    processingDays: 15,
+    fee: '₹30',
+    enabled: true,
+    totalSubmissions: 27,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-006',
+    title: 'Character Certificate',
+    category: 'Police & Verification',
+    description: 'District Police Verification & Good Conduct Character Certificate.',
+    iconName: 'ShieldCheck',
+    processingDays: 10,
+    fee: '₹100',
+    enabled: true,
+    totalSubmissions: 19,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-007',
+    title: 'Employment Exchange',
+    category: 'Employment',
+    description: 'State Employment Exchange Registration & Renewal for Job Seekers.',
+    iconName: 'Briefcase',
+    processingDays: 5,
+    fee: '₹50',
+    enabled: true,
+    totalSubmissions: 34,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-008',
+    title: 'Birth Certificate',
+    category: 'Civil Registration',
+    description: 'Municipal Corporation / Gram Panchayat official Birth registration & certificate.',
+    iconName: 'Baby',
+    processingDays: 5,
+    fee: '₹50',
+    enabled: true,
+    totalSubmissions: 15,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-009',
+    title: 'EWS Certificate',
+    category: 'Revenue & Certificates',
+    description: 'Economically Weaker Section reservation eligibility certificate for 10% quota.',
+    iconName: 'Award',
+    processingDays: 7,
+    fee: '₹50',
+    enabled: true,
+    totalSubmissions: 24,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'SRV-010',
+    title: 'Labour Card',
+    category: 'Social Welfare',
+    description: 'Construction & Unorganized Workers Welfare Board Registration & renewal.',
+    iconName: 'HardHat',
+    processingDays: 7,
+    fee: '₹30',
+    enabled: true,
+    totalSubmissions: 31,
+    createdDate: '2026-01-01',
+  },
+];
+
+const DEFAULT_MAINTENANCE_STAFF: MaintenanceStaffRecord[] = [];
+
 type StoreListener = () => void;
 
 class AdminStore {
   private listeners: Set<StoreListener> = new Set();
+
+  constructor() {
+    this.initFirestoreSync();
+  }
+
+  private initFirestoreSync(): void {
+    try {
+      const keysToSync = [
+        STORAGE_KEYS.SETTINGS,
+        STORAGE_KEYS.NOTIFICATIONS,
+        STORAGE_KEYS.FORMS,
+        STORAGE_KEYS.USERS,
+        STORAGE_KEYS.SERVICES,
+        STORAGE_KEYS.DOCUMENTS,
+        STORAGE_KEYS.TRANSACTIONS,
+      ];
+
+      keysToSync.forEach((key) => {
+        onSnapshot(
+          doc(db, 'admin_store', key),
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const data = snapshot.data();
+              if (data && data.value) {
+                try {
+                  localStorage.setItem(key, JSON.stringify(data.value));
+                  this.notify();
+                } catch (e) {
+                  console.warn(`Error applying ${key} snapshot:`, e);
+                }
+              }
+            }
+          },
+          (err) => {
+            console.warn(`Firestore snapshot error on ${key}:`, err);
+          }
+        );
+      });
+    } catch (e) {
+      console.warn('Failed to initialize Firestore adminStore sync:', e);
+    }
+  }
 
   private getItem<T>(key: string, defaultValue: T): T {
     try {
@@ -67,6 +256,11 @@ class AdminStore {
     try {
       localStorage.setItem(key, JSON.stringify(value));
       this.notify();
+      // Asynchronously sync to Cloud Firestore
+      const sanitizedValue = JSON.parse(JSON.stringify(value ?? null));
+      setDoc(doc(db, 'admin_store', key), { value: sanitizedValue, updatedAt: new Date().toISOString() }, { merge: true }).catch((e) => {
+        console.warn('Failed to sync adminStore key to Firestore:', key, e);
+      });
     } catch (e) {
       console.error('Failed to save to localStorage:', e);
     }
@@ -78,7 +272,9 @@ class AdminStore {
   }
 
   private notify(): void {
-    this.listeners.forEach((l) => l());
+    queueMicrotask(() => {
+      this.listeners.forEach((l) => l());
+    });
   }
 
   // --- USERS ---
@@ -136,7 +332,16 @@ class AdminStore {
 
   // --- SERVICES ---
   public getServices(): AdminServiceRecord[] {
-    return this.getItem<AdminServiceRecord[]>(STORAGE_KEYS.SERVICES, []);
+    const services = this.getItem<AdminServiceRecord[]>(STORAGE_KEYS.SERVICES, []);
+    if (!services || services.length === 0) {
+      return DEFAULT_SERVICES;
+    }
+    return services;
+  }
+
+  public resetDefaultServices(): void {
+    this.setItem(STORAGE_KEYS.SERVICES, DEFAULT_SERVICES);
+    this.addLog('Service', 'Reset catalog to default system services');
   }
 
   public saveService(service: AdminServiceRecord): void {
@@ -173,7 +378,12 @@ class AdminStore {
 
   // --- FORMS ---
   public getForms(): AdminFormRecord[] {
-    return this.getItem<AdminFormRecord[]>(STORAGE_KEYS.FORMS, []);
+    const forms = this.getItem<AdminFormRecord[]>(STORAGE_KEYS.FORMS, []);
+    return [...forms].sort((a, b) => {
+      const timeA = new Date(a.submissionDate).getTime() || 0;
+      const timeB = new Date(b.submissionDate).getTime() || 0;
+      return timeB - timeA;
+    });
   }
 
   public saveForm(form: AdminFormRecord): void {
@@ -215,6 +425,13 @@ class AdminStore {
     this.addLog('Form', `Deleted form submission ID ${formId}`);
   }
 
+  public bulkDeleteForms(formIds: string[]): void {
+    const idSet = new Set(formIds);
+    const forms = this.getForms().filter((f) => !idSet.has(f.id));
+    this.setItem(STORAGE_KEYS.FORMS, forms);
+    this.addLog('Form', `Bulk deleted ${formIds.length} form submission(s)`);
+  }
+
   // --- NOTIFICATIONS ---
   public getNotifications(): AdminNotificationRecord[] {
     return this.getItem<AdminNotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -237,6 +454,13 @@ class AdminStore {
     const notifications = this.getNotifications().filter((n) => n.id !== id);
     this.setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
     this.addLog('System', `Deleted notification ID ${id}`);
+  }
+
+  public bulkDeleteNotifications(ids: string[]): void {
+    const idSet = new Set(ids);
+    const notifications = this.getNotifications().filter((n) => !idSet.has(n.id));
+    this.setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
+    this.addLog('System', `Bulk deleted ${ids.length} notification(s)`);
   }
 
   // --- ADMIN ACCOUNTS ---
@@ -275,6 +499,243 @@ class AdminStore {
     this.addLog('System', 'Updated system administration configurations');
   }
 
+  // --- TRANSACTIONS / ACCOUNTS ---
+  public getTransactions(): TransactionRecord[] {
+    return this.getItem<TransactionRecord[]>(STORAGE_KEYS.TRANSACTIONS, []);
+  }
+
+  public saveTransaction(txn: TransactionRecord): void {
+    const txns = this.getTransactions();
+    const idx = txns.findIndex((t) => t.id === txn.id);
+    if (idx >= 0) {
+      txns[idx] = txn;
+    } else {
+      txns.unshift(txn);
+    }
+    this.setItem(STORAGE_KEYS.TRANSACTIONS, txns);
+    this.addLog('System', `Recorded ${txn.type} transaction: ₹${txn.amount} - ${txn.description}`);
+  }
+
+  public deleteTransaction(id: string): void {
+    const txns = this.getTransactions().filter((t) => t.id !== id);
+    this.setItem(STORAGE_KEYS.TRANSACTIONS, txns);
+    this.addLog('System', `Deleted transaction ID ${id}`);
+  }
+
+  // --- MAINTENANCE STAFF & TASKS ---
+  public getMaintenanceStaff(): MaintenanceStaffRecord[] {
+    const list = this.getItem<MaintenanceStaffRecord[]>(
+      STORAGE_KEYS.MAINTENANCE_STAFF,
+      DEFAULT_MAINTENANCE_STAFF
+    );
+    const demoUsernames = new Set(['rahul123', 'priya123', 'amit123', 'suresh123']);
+    const cleanList = list.filter((s) => !demoUsernames.has(s.username?.toLowerCase() || ''));
+    if (cleanList.length !== list.length) {
+      this.setItem(STORAGE_KEYS.MAINTENANCE_STAFF, cleanList);
+    }
+    return cleanList;
+  }
+
+  public saveMaintenanceStaff(staff: MaintenanceStaffRecord): void {
+    const list = this.getMaintenanceStaff();
+    const idx = list.findIndex((s) => s.id === staff.id || s.email === staff.email);
+    if (idx >= 0) {
+      list[idx] = staff;
+    } else {
+      list.unshift(staff);
+    }
+    this.setItem(STORAGE_KEYS.MAINTENANCE_STAFF, list);
+    this.addLog('System', `Added/Updated maintenance staff member ${staff.name}`);
+  }
+
+  public deleteMaintenanceStaff(id: string): void {
+    const list = this.getMaintenanceStaff().filter((s) => s.id !== id);
+    this.setItem(STORAGE_KEYS.MAINTENANCE_STAFF, list);
+    this.addLog('System', `Deleted maintenance staff ID ${id}`);
+  }
+
+  public validateMaintenanceStaffLogin(username: string, pass: string): MaintenanceStaffRecord | null {
+    const u = username.trim().toLowerCase();
+    const p = pass.trim();
+    if (!u || !p) return null;
+
+    const list = this.getMaintenanceStaff();
+    const found = list.find((staff) => {
+      const matchUsername =
+        (staff.username && staff.username.trim().toLowerCase() === u) ||
+        (staff.email && staff.email.trim().toLowerCase() === u) ||
+        (staff.id && staff.id.trim().toLowerCase() === u);
+
+      const matchPassword = staff.password ? staff.password.trim() === p : true;
+
+      return matchUsername && matchPassword;
+    });
+
+    return found || null;
+  }
+
+  public getMaintenanceTasks(): MaintenanceTaskRecord[] {
+    const tasks = this.getItem<MaintenanceTaskRecord[]>(STORAGE_KEYS.MAINTENANCE_TASKS, []);
+
+    // Also collect all user forms & transactions that don't have task records yet
+    const forms = this.getForms();
+    const txns = this.getTransactions();
+
+    const existingSourceIds = new Set(tasks.map((t) => t.sourceId).filter(Boolean));
+    const autoGenerated: MaintenanceTaskRecord[] = [];
+
+    forms.forEach((f) => {
+      if (!existingSourceIds.has(f.id) && !existingSourceIds.has(f.formNumber)) {
+        autoGenerated.push({
+          id: `TASK-F-${f.id}`,
+          taskNumber: `MNT-${f.formNumber}`,
+          sourceType: 'Form Submission',
+          sourceId: f.id,
+          title: `Form Processing: ${f.serviceTitle}`,
+          applicantName: f.applicantName,
+          applicantMobile: f.applicantMobile,
+          applicantEmail: f.applicantEmail,
+          amount: f.formData?.feePaid || 30,
+          status: f.status === 'Approved' ? 'Completed' : 'Pending Assignment',
+          adminRemarks: f.remarks || 'New citizen application submitted with payment.',
+          createdDate: f.submissionDate,
+          priority: 'High',
+        });
+      }
+    });
+
+    txns.forEach((t) => {
+      if (t.type === 'Credit' && !existingSourceIds.has(t.id)) {
+        autoGenerated.push({
+          id: `TASK-T-${t.id}`,
+          taskNumber: `MNT-TXN-${t.id.slice(-6)}`,
+          sourceType: 'User Payment',
+          sourceId: t.id,
+          title: `Payment Verification & Service: ${t.description}`,
+          applicantName: t.applicantName || 'Citizen',
+          applicantMobile: t.applicantMobile || 'N/A',
+          amount: t.amount,
+          status: 'Pending Assignment',
+          adminRemarks: `Payment ₹${t.amount} received via ${t.paymentMethod}. UTR: ${t.utrNumber || 'N/A'}.`,
+          createdDate: t.date,
+          priority: 'Medium',
+        });
+      }
+    });
+
+    if (autoGenerated.length > 0) {
+      const merged = [...tasks, ...autoGenerated];
+      this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, merged);
+      return merged;
+    }
+
+    return tasks;
+  }
+
+  public saveMaintenanceTask(task: MaintenanceTaskRecord): void {
+    const tasks = this.getItem<MaintenanceTaskRecord[]>(STORAGE_KEYS.MAINTENANCE_TASKS, []);
+    const idx = tasks.findIndex((t) => t.id === task.id || t.taskNumber === task.taskNumber);
+    if (idx >= 0) {
+      tasks[idx] = task;
+    } else {
+      tasks.unshift(task);
+    }
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, tasks);
+  }
+
+  public bulkAssignMaintenanceTasks(
+    taskIds: string[],
+    staffId: string,
+    staffName: string,
+    remarks: string,
+    priority: 'High' | 'Medium' | 'Low' = 'High'
+  ): void {
+    const tasks = this.getMaintenanceTasks();
+    const now = new Date().toISOString();
+
+    const updated = tasks.map((t) => {
+      if (taskIds.includes(t.id)) {
+        return {
+          ...t,
+          assignedStaffId: staffId,
+          assignedStaffName: staffName,
+          adminRemarks: remarks ? `${t.adminRemarks ? t.adminRemarks + ' | ' : ''}Sent to Maintenance: ${remarks}` : t.adminRemarks,
+          status: 'Sent to Maintenance' as MaintenanceTaskStatus,
+          assignedDate: now,
+          priority,
+        };
+      }
+      return t;
+    });
+
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, updated);
+
+    // Create Notification record for Admin/Maintenance
+    this.saveNotification({
+      id: `NOTIF-MNT-${Date.now()}`,
+      title: `🛠️ ${taskIds.length} Task(s) Assigned to Maintenance Staff`,
+      message: `Admin assigned ${taskIds.length} work items / form applications to ${staffName}. Remark: "${remarks || 'Sent to Maintenance'}".`,
+      targetAudience: 'Admins Only',
+      priority: 'High',
+      sentDate: now,
+      status: 'Sent',
+      createdBy: 'Super Admin',
+    });
+
+    this.addLog(
+      'System',
+      `Assigned ${taskIds.length} maintenance task(s) to staff member ${staffName} with remark "${remarks}"`
+    );
+  }
+
+  public updateMaintenanceTaskStatus(
+    taskId: string,
+    status: MaintenanceTaskStatus,
+    staffRemarks?: string
+  ): void {
+    const tasks = this.getMaintenanceTasks();
+    const updated = tasks.map((t) => {
+      if (t.id === taskId) {
+        return {
+          ...t,
+          status,
+          staffRemarks: staffRemarks || t.staffRemarks,
+          completedDate: status === 'Completed' ? new Date().toISOString() : t.completedDate,
+        };
+      }
+      return t;
+    });
+
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, updated);
+    this.addLog('System', `Updated maintenance task ${taskId} status to "${status}"`);
+  }
+
+  public deleteMaintenanceTask(id: string): void {
+    const tasks = this.getMaintenanceTasks().filter((t) => t.id !== id);
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, tasks);
+    this.addLog('System', `Deleted maintenance task ID ${id}`);
+  }
+
+  public bulkDeleteMaintenanceTasks(ids: string[]): void {
+    const tasks = this.getMaintenanceTasks().filter((t) => !ids.includes(t.id));
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, tasks);
+    this.addLog('System', `Bulk deleted ${ids.length} maintenance tasks`);
+  }
+
+  public clearDemoMaintenanceTasks(): void {
+    // Keep only tasks tied to real form submissions or real user credit payments
+    const tasks = this.getMaintenanceTasks().filter(
+      (t) => t.sourceType === 'Form Submission' || t.sourceType === 'User Payment'
+    );
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, tasks);
+    this.addLog('System', 'Cleared demo/system maintenance tasks, preserved original user submissions');
+  }
+
+  public clearAllMaintenanceTasks(): void {
+    this.setItem(STORAGE_KEYS.MAINTENANCE_TASKS, []);
+    this.addLog('System', 'Cleared all maintenance tasks from queue');
+  }
+
   // --- LOGS ---
   public getLogs(): AdminActivityLog[] {
     return this.getItem<AdminActivityLog[]>(STORAGE_KEYS.LOGS, []);
@@ -305,6 +766,21 @@ class AdminStore {
 
   public clearLogs(): void {
     this.setItem(STORAGE_KEYS.LOGS, []);
+  }
+
+  public clearTotalDatabase(): void {
+    try {
+      Object.values(STORAGE_KEYS).forEach((key) => {
+        localStorage.removeItem(key);
+      });
+      localStorage.removeItem('sff_logged_user');
+      localStorage.removeItem('sff_user');
+      localStorage.removeItem('sff_auth');
+      this.notify();
+      this.addLog('System', 'TOTAL DATABASE WIPED: All users, forms, documents, and records deleted successfully.');
+    } catch (e) {
+      console.error('Failed to wipe database:', e);
+    }
   }
 }
 

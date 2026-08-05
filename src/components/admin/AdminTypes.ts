@@ -3,8 +3,10 @@ export type AdminTab =
   | 'users'
   | 'services'
   | 'forms'
+  | 'maintenance'
   | 'notifications'
   | 'reports'
+  | 'accounts'
   | 'admins'
   | 'settings';
 
@@ -12,6 +14,7 @@ export type UserStatus = 'Active' | 'Blocked' | 'Pending Verification';
 
 export interface AdminUserRecord {
   id: string;
+  sffUserId?: string;
   photoUrl?: string;
   name: string;
   email: string;
@@ -23,6 +26,15 @@ export interface AdminUserRecord {
   panNumber?: string;
   district?: string;
   state?: string;
+  stream?: string;
+  qualification?: string;
+  casteCategory?: string;
+  gender?: string;
+  dob?: string;
+  fatherName?: string;
+  motherName?: string;
+  fullAddress?: string;
+  pincode?: string;
 }
 
 export type DocumentCategory =
@@ -78,13 +90,27 @@ export interface AdminFormRecord {
   formData: Record<string, any>;
 }
 
+export type NotificationTargetMode =
+  | 'Single User'
+  | 'All Users'
+  | 'Stream Wise'
+  | 'Qualification Wise'
+  | 'District Wise'
+  | 'Category Wise'
+  | 'Job Category Wise';
+
 export interface AdminNotificationRecord {
   id: string;
   title: string;
   message: string;
+  notificationType?: 'Job Alert' | 'Personal Message';
   targetAudience: 'All Users' | 'Selected Users' | 'Admins Only';
-  targetUserEmails?: string[];
+  targetMode?: NotificationTargetMode;
+  targetValue?: string; // User ID, Stream, Qualification, or District Name
+  attachmentName?: string;
+  attachmentUrl?: string;
   priority: 'High' | 'Medium' | 'Low';
+  sendOption?: 'Send Now' | 'Schedule';
   scheduledDate?: string;
   sentDate: string;
   status: 'Sent' | 'Scheduled' | 'Draft';
@@ -107,6 +133,10 @@ export interface AdminAccountRecord {
 export interface AdminSystemSettings {
   appName: string;
   appLogoUrl: string;
+  paymentQrUrl?: string;
+  paymentUpiId?: string;
+  paymentMerchantName?: string;
+  paymentInstructions?: string;
   themeMode: 'dark' | 'light' | 'system';
   smtpHost: string;
   smtpPort: string;
@@ -117,6 +147,16 @@ export interface AdminSystemSettings {
   maintenanceMode: boolean;
   autoBackupInterval: 'Daily' | 'Weekly' | 'Monthly' | 'Disabled';
   lastBackupTimestamp?: string;
+  // Splash Screen Image Settings
+  splashEnabled?: boolean;
+  splashImageUrl?: string;
+  splashDurationSeconds?: number;
+  // Dynamic Razorpay Payment Gateway Settings (Managed strictly from Admin Panel -> Settings -> My Keys)
+  razorpayEnabled?: boolean;
+  razorpayMode?: 'test' | 'live';
+  razorpayKeyId?: string;
+  razorpayKeySecret?: string;
+  razorpayWebhookSecret?: string;
 }
 
 export interface AdminActivityLog {
@@ -128,4 +168,69 @@ export interface AdminActivityLog {
   category: 'User' | 'Document' | 'Service' | 'Form' | 'System' | 'Security';
   details: string;
   ipAddress: string;
+}
+
+export interface TransactionRecord {
+  id: string;
+  type: 'Credit' | 'Debit';
+  amount: number;
+  category:
+    | 'Service Fee'
+    | 'Govt Job Application'
+    | 'Admission Fee'
+    | 'Refund'
+    | 'Portal Expense'
+    | 'Commission'
+    | 'Other';
+  description: string;
+  applicantId?: string;
+  applicantName?: string;
+  applicantMobile?: string;
+  paymentMethod: 'UPI' | 'Cash' | 'Card' | 'NetBanking' | 'Wallet';
+  utrNumber?: string;
+  date: string;
+  status: 'Completed' | 'Pending' | 'Failed';
+  remarks?: string;
+}
+
+export type MaintenanceTaskStatus =
+  | 'Pending Assignment'
+  | 'Sent to Maintenance'
+  | 'In Progress'
+  | 'Completed'
+  | 'On Hold';
+
+export interface MaintenanceTaskRecord {
+  id: string;
+  taskNumber: string;
+  sourceType: 'Form Submission' | 'User Payment' | 'System Maintenance';
+  sourceId?: string; // Form ID or Txn ID
+  title: string;
+  applicantName?: string;
+  applicantMobile?: string;
+  applicantEmail?: string;
+  amount?: number;
+  assignedStaffId?: string;
+  assignedStaffName?: string;
+  assignedStaffRole?: string;
+  adminRemarks?: string;
+  staffRemarks?: string;
+  status: MaintenanceTaskStatus;
+  createdDate: string;
+  assignedDate?: string;
+  completedDate?: string;
+  priority: 'High' | 'Medium' | 'Low';
+}
+
+export interface MaintenanceStaffRecord {
+  id: string;
+  name: string;
+  username: string;
+  password?: string;
+  email: string;
+  phone: string;
+  role: 'Maintenance Specialist' | 'Data Entry Operator' | 'Form Verification Officer' | 'Staff Member';
+  activeTasksCount: number;
+  completedTasksCount: number;
+  status: 'Active' | 'Busy' | 'Offline';
 }

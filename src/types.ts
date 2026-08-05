@@ -1,8 +1,8 @@
-export type PortalRoute = 'citizen-login' | 'admin-login' | 'maintenance-login' | 'dashboard' | 'admin-dashboard';
+export type PortalRoute = 'citizen-login' | 'admin-login' | 'maintenance-login' | 'dashboard' | 'admin-dashboard' | 'maintenance-dashboard';
 
 export type UserRole = 'citizen' | 'admin' | 'maintenance';
 
-export type DashboardTab = 'home' | 'documents' | 'services' | 'notifications' | 'profile';
+export type DashboardTab = 'home' | 'documents' | 'services' | 'notifications' | 'ai-assistant' | 'profile';
 
 export interface OtherCertificate {
   id: string;
@@ -13,12 +13,28 @@ export interface OtherCertificate {
 }
 
 export interface UserProfile {
+  uid?: string;
+  sffUserId?: string;
+  userId?: string;
+  fullName?: string;
   name: string;
   email: string;
+  mobileNumber?: string;
   mobile: string;
+  role?: string;
+  accountStatus?: string;
+  emailVerified?: boolean;
+  mobileVerified?: boolean;
+  phoneVerified?: boolean;
+  profileCompletion?: number;
+  profileCompleted?: boolean;
+  createdAt?: any;
+  updatedAt?: any;
   aadhaarLast4?: string;
   aadhaarNumber?: string;
   panNumber?: string;
+  drivingLicenceNumber?: string;
+  passportNumber?: string;
   gender?: string;
   dob?: string;
   category?: string;
@@ -34,6 +50,29 @@ export interface UserProfile {
   motherName?: string;
   motherOccupation?: string;
   disabilityStatus?: string;
+
+  // Registration & Address Details
+  areaType?: 'Rural' | 'Urban';
+  addressAt?: string;
+  urbanLocality?: string;
+  urbanLandmark?: string;
+  urbanWardNo?: string;
+  urbanCity?: string;
+
+  // Present Address Fields
+  presentAddressAt?: string;
+  presentGramPanchayat?: string;
+  presentPostOffice?: string;
+  presentPoliceStation?: string;
+  presentBlock?: string;
+  presentUrbanLocality?: string;
+  presentUrbanLandmark?: string;
+  presentUrbanWardNo?: string;
+  presentUrbanCity?: string;
+  presentDistrict?: string;
+  presentState?: string;
+  presentPincode?: string;
+  presentCountry?: string;
 
   // Present Address
   address?: string;
@@ -111,6 +150,31 @@ export interface UserProfile {
   degreePassingYear?: string;
   degreeCertNumber?: string;
 
+  // ITI / Diploma Details
+  diplomaCourseName?: string;
+  diplomaCollegeName?: string;
+  diplomaBoardUniversity?: string;
+  diplomaRollNumber?: string;
+  diplomaPassingYear?: string;
+  diplomaPercentage?: string;
+  diplomaCertNumber?: string;
+
+  // Post Graduation Details
+  pgDegreeName?: string;
+  pgCollegeName?: string;
+  pgUniversityName?: string;
+  pgRollNumber?: string;
+  pgPassingYear?: string;
+  pgPercentage?: string;
+  pgCertNumber?: string;
+
+  // Ph.D. / Doctorate Details
+  phdSpecialization?: string;
+  phdUniversity?: string;
+  phdRegNumber?: string;
+  phdPassingYear?: string;
+  phdCertNumber?: string;
+
   // Bank Details
   bankIfsc?: string;
   bankAccountHolderName?: string;
@@ -133,7 +197,6 @@ export interface UserProfile {
   laborCardNumber?: string;
   drivingLicenseNumber?: string;
   voterIdNumber?: string;
-  passportNumber?: string;
 
   // Media / Documents
   photoUrl?: string;

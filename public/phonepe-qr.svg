@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="100%" height="100%" shape-rendering="crispEdges">
+  <rect width="300" height="300" fill="#ffffff"/>
+  <g fill="#000000">
+    <!-- Top-Left Finder Pattern -->
+    <rect x="20" y="20" width="60" height="60"/>
+    <rect x="28" y="28" width="44" height="44" fill="#ffffff"/>
+    <rect x="36" y="36" width="28" height="28" fill="#000000"/>
+
+    <!-- Top-Right Finder Pattern -->
+    <rect x="220" y="20" width="60" height="60"/>
+    <rect x="228" y="28" width="44" height="44" fill="#ffffff"/>
+    <rect x="236" y="36" width="28" height="28" fill="#000000"/>
+
+    <!-- Bottom-Left Finder Pattern -->
+    <rect x="20" y="220" width="60" height="60"/>
+    <rect x="28" y="228" width="44" height="44" fill="#ffffff"/>
+    <rect x="36" y="236" width="28" height="28" fill="#000000"/>
+
+    <!-- Timing & Alignment Patterns -->
+    <rect x="90" y="46" width="120" height="8"/>
+    <rect x="46" y="90" width="8" height="120"/>
+
+    <!-- High Density Matrix Data Blocks matching PhonePe layout -->
+    <!-- Top Region -->
+    <rect x="90" y="20" width="12" height="12"/>
+    <rect x="110" y="20" width="20" height="12"/>
+    <rect x="140" y="20" width="12" height="20"/>
+    <rect x="160" y="20" width="18" height="12"/>
+    <rect x="190" y="20" width="12" height="12"/>
+
+    <rect x="90" y="60" width="18" height="12"/>
+    <rect x="120" y="60" width="12" height="18"/>
+    <rect x="140" y="50" width="20" height="12"/>
+    <rect x="170" y="60" width="18" height="18"/>
+    <rect x="198" y="50" width="12" height="20"/>
+
+    <!-- Mid Left -->
+    <rect x="20" y="90" width="18" height="12"/>
+    <rect x="20" y="110" width="12" height="18"/>
+    <rect x="20" y="140" width="20" height="12"/>
+    <rect x="20" y="160" width="12" height="20"/>
+    <rect x="20" y="190" width="18" height="12"/>
+
+    <rect x="45" y="90" width="12" height="18"/>
+    <rect x="65" y="90" width="18" height="12"/>
+    <rect x="45" y="120" width="20" height="12"/>
+    <rect x="65" y="150" width="12" height="20"/>
+    <rect x="45" y="180" width="18" height="12"/>
+
+    <!-- Mid Right -->
+    <rect x="220" y="90" width="18" height="12"/>
+    <rect x="250" y="90" width="12" height="18"/>
+    <rect x="270" y="90" width="10" height="20"/>
+    <rect x="220" y="115" width="20" height="12"/>
+    <rect x="250" y="120" width="12" height="20"/>
+    <rect x="270" y="125" width="10" height="18"/>
+    <rect x="220" y="150" width="12" height="18"/>
+    <rect x="245" y="150" width="20" height="12"/>
+    <rect x="270" y="155" width="10" height="20"/>
+    <rect x="220" y="180" width="18" height="12"/>
+    <rect x="250" y="180" width="12" height="18"/>
+    <rect x="270" y="185" width="10" height="12"/>
+
+    <!-- Central Matrix Grid -->
+    <rect x="90" y="90" width="15" height="15"/>
+    <rect x="115" y="90" width="12" height="20"/>
+    <rect x="175" y="90" width="15" height="15"/>
+    <rect x="195" y="90" width="12" height="20"/>
+
+    <rect x="90" y="115" width="20" height="12"/>
+    <rect x="190" y="115" width="20" height="12"/>
+
+    <rect x="90" y="175" width="15" height="15"/>
+    <rect x="115" y="170" width="12" height="20"/>
+    <rect x="175" y="175" width="15" height="15"/>
+    <rect x="195" y="170" width="12" height="20"/>
+
+    <!-- Bottom Area -->
+    <rect x="90" y="200" width="20" height="12"/>
+    <rect x="120" y="200" width="12" height="20"/>
+    <rect x="140" y="195" width="18" height="12"/>
+    <rect x="170" y="200" width="20" height="12"/>
+    <rect x="200" y="195" width="12" height="20"/>
+
+    <rect x="90" y="225" width="12" height="20"/>
+    <rect x="110" y="230" width="20" height="12"/>
+    <rect x="140" y="225" width="12" height="20"/>
+    <rect x="160" y="230" width="20" height="12"/>
+    <rect x="190" y="225" width="12" height="20"/>
+    <rect x="210" y="230" width="20" height="12"/>
+    <rect x="240" y="225" width="12" height="20"/>
+    <rect x="260" y="230" width="20" height="12"/>
+
+    <rect x="90" y="255" width="20" height="12"/>
+    <rect x="120" y="255" width="12" height="20"/>
+    <rect x="140" y="255" width="20" height="12"/>
+    <rect x="170" y="255" width="12" height="20"/>
+    <rect x="190" y="255" width="20" height="12"/>
+    <rect x="220" y="255" width="12" height="20"/>
+    <rect x="240" y="255" width="20" height="12"/>
+    <rect x="270" y="255" width="10" height="20"/>
+  </g>
+
+  <!-- Center PhonePe Black Circle emblem with Hindi "पे" -->
+  <circle cx="150" cy="150" r="32" fill="#ffffff"/>
+  <circle cx="150" cy="150" r="28" fill="#000000"/>
+  <text x="150" y="159" text-anchor="middle" fill="#ffffff" font-size="24" font-weight="900" font-family="system-ui, -apple-system, sans-serif">पे</text>
+</svg>

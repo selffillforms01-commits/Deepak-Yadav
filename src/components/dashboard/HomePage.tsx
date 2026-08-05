@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { 
   User as UserIcon, 
   Bell, 
-  FileText, 
+  Bot, 
   Wrench, 
   ShieldCheck, 
   ChevronRight, 
@@ -13,6 +13,8 @@ import {
   UserCheck
 } from 'lucide-react';
 import { DashboardTab, UserProfile } from '../../types';
+import { useLanguage } from '../../context/LanguageContext';
+import { calculateOverallProfileCompletion } from '../../utils/profileChecker';
 
 export interface HomePageProps {
   user?: UserProfile;
@@ -30,6 +32,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onNavigateTab, 
   onNavigateToTab 
 }) => {
+  const { t } = useLanguage();
+
   const navigate = (tab: DashboardTab) => {
     if (onNavigateTab) {
       onNavigateTab(tab);
@@ -40,64 +44,39 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const displayName = user?.name || userName || 'Citizen User';
 
-  // Calculate real profile completion percentage based on actual stored user data
-  const calculateProfileCompletion = (): number => {
-    if (!user) {
-      return userName ? 50 : 25;
-    }
-    const fields = [
-      user.name,
-      user.email,
-      user.mobile,
-      user.address,
-      user.district,
-      user.state,
-      user.pincode,
-      user.aadhaarLast4,
-    ];
-    const filledFields = fields.filter((f) => f && f.trim().length > 0).length;
-    return Math.min(100, Math.max(20, Math.round((filledFields / fields.length) * 100)));
-  };
-
-  const completionPercent = calculateProfileCompletion();
-
-  const userInitials = displayName
-    .split(' ')
-    .filter(Boolean)
-    .map((n) => n[0])
-    .join('')
-    .substring(0, 2)
-    .toUpperCase() || 'C';
+  // Calculate real profile completion percentage using the unified 5-section rule (20% each)
+  const profileCompletion = calculateOverallProfileCompletion(user);
+  const completionPercent = profileCompletion.totalPercentage;
 
   const dashboardCards = [
     {
-      id: 'documents',
-      title: 'My Documents',
-      shortDesc: 'Upload & Manage',
-      icon: FileText,
-      iconBg: 'bg-blue-50 text-[#0B3B8C] border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900',
-      tabId: 'documents' as DashboardTab,
+      id: 'ai-assistant',
+      title: t('nav.aiAssistant', 'AI Assistant'),
+      shortDesc: t('ai.title', '24/7 Smart Bot'),
+      icon: Bot,
+      iconBg: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-900',
+      tabId: 'ai-assistant' as DashboardTab,
     },
     {
       id: 'services',
-      title: 'Services',
-      shortDesc: 'Browse Services',
+      title: t('nav.services', 'Services'),
+      shortDesc: t('home.popularServices', 'Browse Services'),
       icon: Wrench,
       iconBg: 'bg-amber-50 text-[#D97706] border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-900',
       tabId: 'services' as DashboardTab,
     },
     {
       id: 'notifications',
-      title: 'Notifications',
-      shortDesc: 'Latest Updates',
+      title: t('nav.notifications', 'Notifications'),
+      shortDesc: t('active', 'Latest Updates'),
       icon: Bell,
       iconBg: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900',
       tabId: 'notifications' as DashboardTab,
     },
     {
       id: 'profile',
-      title: 'Profile',
-      shortDesc: 'Manage Profile',
+      title: t('nav.profile', 'Profile'),
+      shortDesc: t('home.checkScore', 'Manage Profile'),
       icon: UserIcon,
       iconBg: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900',
       tabId: 'profile' as DashboardTab,

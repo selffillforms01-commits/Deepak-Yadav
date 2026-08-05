@@ -1,0 +1,770 @@
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  collection,
+  query,
+  where,
+  getDocs,
+  addDoc,
+  deleteDoc,
+  onSnapshot,
+  orderBy,
+  serverTimestamp
+} from 'firebase/firestore';
+import {
+  ref,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject
+} from 'firebase/storage';
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  signInWithPopup,
+  onAuthStateChanged,
+  User as FirebaseUser,
+  updateProfile,
+  sendEmailVerification,
+  reload,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  ConfirmationResult
+} from 'firebase/auth';
+import { auth, db, storage, googleProvider } from './firebase';
+import { UserProfile, OtherCertificate } from '../types';
+import { saveFileToIndexedDB, getFileFromIndexedDB } from '../utils/indexedDbStorage';
+
+export async function resolveFileUrl(url: string | null | undefined): Promise<string> {
+  if (!url) return '';
+  if (url.startsWith('indexeddb://')) {
+    const resolved = await getFileFromIndexedDB(url);
+    return resolved || url;
+  }
+  return url;
+}
+
+export interface DocumentRecord {
+  id: string;
+  userId: string;
+  name: string;
+  category: 'identity' | 'educational' | 'income-caste' | 'other';
+  iconType?: string;
+  status: 'Verified' | 'Pending Verification' | 'Rejected' | 'Not Uploaded';
+  uploadDate: string;
+  fileSize: string;
+  fileType: 'pdf' | 'jpg' | 'png';
+  documentNumber?: string;
+  issuingAuthority?: string;
+  customFileUrl?: string;
+  storagePath?: string;
+  isOptional?: boolean;
+  updatedAt?: any;
+}
+
+export interface ServiceRequestRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  userMobile: string;
+  serviceTitle: string;
+  category: 'Government Certificate' | 'Admission Form' | 'Scholarship' | 'Job Application' | 'Other';
+  appliedDate: string;
+  status: 'Pending' | 'In Progress' | 'Approved' | 'Rejected';
+  trackingId: string;
+  amount?: string;
+  details?: Record<string, any>;
+  updatedAt?: any;
+}
+
+export interface NotificationRecord {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  timestamp: string;
+  read: boolean;
+  type: 'info' | 'success' | 'warning' | 'alert';
+  link?: string;
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+    },
+    operationType,
+    path
+  };
+  console.warn('Firestore Operation Notice: ', JSON.stringify(errInfo));
+}
+
+// Helper to normalize user ID / key
+export function getUserDocRef(userIdOrEmail: string) {
+  const safeId = userIdOrEmail.replace(/[^a-zA-Z0-9_.-]/g, '_').toLowerCase();
+  return doc(db, 'users', safeId);
+}
+
+// Generate serial user ID like SFF-U-000001
+export async function generateNextSffUserId(): Promise<string> {
+  try {
+    const counterRef = doc(db, 'admin_store', 'user_counter');
+    const counterSnap = await getDoc(counterRef);
+    let nextNum = 1;
+    if (counterSnap.exists() && typeof counterSnap.data()?.count === 'number') {
+      nextNum = counterSnap.data().count + 1;
+    }
+    await setDoc(counterRef, { count: nextNum, updatedAt: serverTimestamp() }, { merge: true });
+    const padded = String(nextNum).padStart(6, '0');
+    return `SFF-U-${padded}`;
+  } catch (error) {
+    console.warn('Firestore counter warning, using local counter fallback:', error);
+    const localCount = parseInt(localStorage.getItem('sff_user_counter') || '0', 10) + 1;
+    localStorage.setItem('sff_user_counter', localCount.toString());
+    const padded = String(localCount).padStart(6, '0');
+    return `SFF-U-${padded}`;
+  }
+}
+
+// --- USER PROFILE & DATA IN FIRESTORE ---
+
+export async function saveUserProfileToFirestore(userIdOrEmail: string, profile: UserProfile): Promise<void> {
+  if (!userIdOrEmail) return;
+  try {
+    const userRef = getUserDocRef(userIdOrEmail);
+    const cleanProfile: UserProfile = JSON.parse(JSON.stringify(profile));
+
+    // Move heavy data URLs to IndexedDB if they exceed 400KB
+    const imageFields: (keyof UserProfile)[] = ['photoUrl', 'signatureUrl', 'thumbImpressionUrl'];
+    for (const field of imageFields) {
+      const val = cleanProfile[field];
+      if (typeof val === 'string' && val.length > 400000 && val.startsWith('data:')) {
+        const idbKey = `idb_prof_${field}_${Date.now()}`;
+        const idbUrl = await saveFileToIndexedDB(idbKey, val);
+        (cleanProfile as any)[field] = idbUrl;
+      }
+    }
+
+    await setDoc(userRef, {
+      ...cleanProfile,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${userIdOrEmail}`);
+  }
+}
+
+export async function getUserProfileFromFirestore(userIdOrEmail: string): Promise<UserProfile | null> {
+  if (!userIdOrEmail) return null;
+  try {
+    const userRef = getUserDocRef(userIdOrEmail);
+    const snapshot = await getDoc(userRef);
+    if (snapshot.exists()) {
+      return snapshot.data() as UserProfile;
+    }
+  } catch (error) {
+    console.warn(`Firestore profile read warning for users/${userIdOrEmail}:`, error);
+  }
+  return null;
+}
+
+export function subscribeToUserProfile(userIdOrEmail: string, callback: (profile: UserProfile | null) => void) {
+  if (!userIdOrEmail) return () => {};
+  const userRef = getUserDocRef(userIdOrEmail);
+  return onSnapshot(userRef, (snapshot) => {
+    if (snapshot.exists()) {
+      callback(snapshot.data() as UserProfile);
+    } else {
+      callback(null);
+    }
+  }, (err) => {
+    console.warn('Notice subscribing to profile:', err);
+  });
+}
+
+// --- DOCUMENTS IN FIRESTORE & STORAGE ---
+
+export async function getUserDocumentsFromFirestore(userId: string): Promise<DocumentRecord[]> {
+  if (!userId) return [];
+  try {
+    const docRef = doc(db, 'user_documents', userId);
+    const snap = await getDoc(docRef);
+    if (snap.exists() && snap.data()?.documents) {
+      return snap.data().documents as DocumentRecord[];
+    }
+  } catch (e) {
+    console.warn('Notice getting documents from Firestore:', e);
+  }
+  return [];
+}
+
+export async function saveUserDocumentsToFirestore(userId: string, documents: DocumentRecord[]): Promise<void> {
+  if (!userId) return;
+  const docRef = doc(db, 'user_documents', userId);
+  const cleanDocs: DocumentRecord[] = JSON.parse(JSON.stringify(documents));
+
+  // Sanitize large data URLs to IndexedDB if needed
+  for (const item of cleanDocs) {
+    if (item.customFileUrl && item.customFileUrl.length > 400000 && item.customFileUrl.startsWith('data:')) {
+      const idbKey = `idb_doc_${Date.now()}_${item.id || 'file'}`;
+      const idbUrl = await saveFileToIndexedDB(idbKey, item.customFileUrl);
+      item.customFileUrl = idbUrl;
+    }
+  }
+
+  await setDoc(docRef, {
+    userId,
+    documents: cleanDocs,
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+}
+
+export async function uploadDocumentToStorage(
+  userId: string,
+  file: File,
+  folder: string = 'documents'
+): Promise<{ downloadUrl: string; storagePath: string }> {
+  const timestamp = Date.now();
+  const safeUserId = (userId || 'citizen_user').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeName = (file.name || 'uploaded_file').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const storagePath = `users/${safeUserId}/${safeFolder}/${timestamp}_${safeName}`;
+
+  try {
+    const storageRef = ref(storage, storagePath);
+    const metadata = { contentType: file.type || 'image/jpeg' };
+    await uploadBytes(storageRef, file, metadata);
+    const downloadUrl = await getDownloadURL(storageRef);
+    return { downloadUrl, storagePath };
+  } catch (err: any) {
+    console.warn(
+      'Notice: Firebase Storage upload encountered CORS or network restriction. Applying IndexedDB/DataURL fallback.',
+      err
+    );
+
+    // Fallback convert to DataURL / IndexedDB so user upload always succeeds regardless of file size
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = reader.result as string;
+        if (dataUrl && dataUrl.length > 400000) {
+          const idbKey = `idb_file_${timestamp}_${safeName}`;
+          const idbUrl = await saveFileToIndexedDB(idbKey, file);
+          resolve({
+            downloadUrl: idbUrl || dataUrl,
+            storagePath: `fallback_idb_${timestamp}`,
+          });
+        } else {
+          resolve({
+            downloadUrl: dataUrl,
+            storagePath: `fallback_data_url_${timestamp}`,
+          });
+        }
+      };
+      reader.onerror = () => {
+        resolve({
+          downloadUrl: '',
+          storagePath: `fallback_failed_${timestamp}`,
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+}
+
+export async function deleteFileFromStorage(storagePath: string): Promise<void> {
+  try {
+    const fileRef = ref(storage, storagePath);
+    await deleteObject(fileRef);
+  } catch (err) {
+    console.warn('Notice deleting file from storage:', err);
+  }
+}
+
+// --- SERVICE REQUESTS (APPLICATION / ADMISSION / SCHOLARSHIP / JOB) IN FIRESTORE ---
+
+export async function getUserServiceRequests(userId: string): Promise<ServiceRequestRecord[]> {
+  if (!userId) return [];
+  try {
+    const q = query(collection(db, 'service_requests'), where('userId', '==', userId));
+    const snap = await getDocs(q);
+    const requests: ServiceRequestRecord[] = [];
+    snap.forEach((docSnap) => {
+      requests.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequestRecord);
+    });
+    return requests;
+  } catch (e) {
+    console.warn('Notice getting service requests:', e);
+    return [];
+  }
+}
+
+export async function addServiceRequestToFirestore(requestData: Omit<ServiceRequestRecord, 'id'>): Promise<string> {
+  const colRef = collection(db, 'service_requests');
+  const docRef = await addDoc(colRef, {
+    ...requestData,
+    updatedAt: serverTimestamp()
+  });
+  return docRef.id;
+}
+
+// --- RESUME, ADMISSION, SCHOLARSHIP, JOBS SPECIFIC FIRESTORE STORAGE ---
+
+export async function saveSectionDataToFirestore(userId: string, section: string, data: any): Promise<void> {
+  if (!userId) return;
+  const docRef = doc(db, `user_${section}`, userId);
+  await setDoc(docRef, {
+    userId,
+    data: JSON.parse(JSON.stringify(data)),
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+}
+
+export async function getSectionDataFromFirestore(userId: string, section: string): Promise<any | null> {
+  if (!userId) return null;
+  try {
+    const docRef = doc(db, `user_${section}`, userId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      return snap.data().data;
+    }
+  } catch (e) {
+    console.warn(`Notice reading user_${section}:`, e);
+  }
+  return null;
+}
+
+// --- NOTIFICATIONS IN FIRESTORE ---
+
+export async function getUserNotificationsFromFirestore(userId: string): Promise<NotificationRecord[]> {
+  if (!userId) return [];
+  try {
+    const q = query(collection(db, 'notifications'), where('userId', '==', userId));
+    const snap = await getDocs(q);
+    const list: NotificationRecord[] = [];
+    snap.forEach((docSnap) => {
+      list.push({ id: docSnap.id, ...docSnap.data() } as NotificationRecord);
+    });
+    return list;
+  } catch (e) {
+    console.warn('Notice fetching notifications:', e);
+    return [];
+  }
+}
+
+export async function addNotificationToFirestore(userId: string, notif: Omit<NotificationRecord, 'id' | 'userId'>): Promise<void> {
+  const colRef = collection(db, 'notifications');
+  await addDoc(colRef, {
+    userId,
+    ...notif,
+    createdAt: serverTimestamp()
+  });
+}
+
+// --- FIREBASE AUTHENTICATION FLOWS ---
+
+export interface NewRegisterParams {
+  fullName: string;
+  email: string;
+  mobileNumber: string;
+  password: string;
+}
+
+export async function registerUserWithFirebaseNew(
+  params: NewRegisterParams
+): Promise<{ fbUser: FirebaseUser; sffUserId: string }> {
+  const { fullName, email, mobileNumber, password } = params;
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanMobile = mobileNumber.trim();
+  const cleanName = fullName.trim();
+
+  // 1. Generate SFF User ID (Example: SFF-U-000001)
+  const sffUserId = await generateNextSffUserId();
+
+  // 2. Create the Firebase Authentication account using Email and Password
+  const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const fbUser = userCredential.user;
+
+  // 3. Set display name in Auth
+  await updateProfile(fbUser, { displayName: cleanName }).catch(() => {});
+
+  // 4. Immediately send verification email
+  try {
+    await sendEmailVerification(fbUser);
+  } catch (emailErr) {
+    console.warn('Initial email verification send notice:', emailErr);
+  }
+
+  // 5. Create document in users/{uid}
+  const userDocRef = doc(db, 'users', fbUser.uid);
+  const userData = {
+    uid: fbUser.uid,
+    fullName: cleanName,
+    email: cleanEmail,
+    mobileNumber: cleanMobile,
+    role: 'user',
+    accountStatus: 'active',
+    emailVerified: false,
+    profileCompletion: 0,
+    profileCompleted: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    // Mappings for application backward compatibility
+    name: cleanName,
+    mobile: cleanMobile,
+    sffUserId: sffUserId,
+    userId: sffUserId,
+  };
+
+  await setDoc(userDocRef, userData, { merge: true });
+
+  // Index references under email, mobile, and sffUserId
+  if (cleanEmail) {
+    await setDoc(getUserDocRef(cleanEmail), userData, { merge: true }).catch(() => {});
+  }
+  if (cleanMobile) {
+    await setDoc(getUserDocRef(cleanMobile), userData, { merge: true }).catch(() => {});
+  }
+  if (sffUserId) {
+    await setDoc(getUserDocRef(sffUserId), userData, { merge: true }).catch(() => {});
+  }
+
+  return { fbUser, sffUserId };
+}
+
+// --- PHONE AUTHENTICATION HELPERS ---
+
+export function setupRecaptchaVerifier(containerId: string): RecaptchaVerifier {
+  // Clear any existing verifier instance on window if present
+  if ((window as any).recaptchaVerifier) {
+    try {
+      (window as any).recaptchaVerifier.clear();
+    } catch (e) {
+      // ignore
+    }
+    (window as any).recaptchaVerifier = null;
+  }
+
+  const container = document.getElementById(containerId);
+  if (container) {
+    container.innerHTML = '';
+  }
+
+  const verifier = new RecaptchaVerifier(auth, containerId, {
+    size: 'invisible',
+    callback: () => {
+      // reCAPTCHA solved
+    },
+    'expired-callback': () => {
+      // Response expired
+    }
+  });
+
+  (window as any).recaptchaVerifier = verifier;
+  return verifier;
+}
+
+export async function sendPhoneOtp(
+  mobileNumber: string,
+  verifier: RecaptchaVerifier
+): Promise<ConfirmationResult> {
+  const digitsOnly = mobileNumber.replace(/\D/g, '');
+  let formattedPhone: string;
+  if (digitsOnly.length === 10) {
+    formattedPhone = `+91${digitsOnly}`;
+  } else if (digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
+    formattedPhone = `+${digitsOnly}`;
+  } else if (mobileNumber.trim().startsWith('+')) {
+    formattedPhone = `+${digitsOnly}`;
+  } else {
+    formattedPhone = `+91${digitsOnly}`;
+  }
+  const confirmationResult = await signInWithPhoneNumber(auth, formattedPhone, verifier);
+  return confirmationResult;
+}
+
+export interface PhoneAuthRegisterParams {
+  fullName: string;
+  mobileNumber: string;
+  email?: string;
+  password?: string;
+  confirmationResult?: ConfirmationResult | null;
+  otpCode?: string;
+}
+
+export async function registerUserWithPhoneAuthAndStore(
+  params: PhoneAuthRegisterParams
+): Promise<{ fbUser?: FirebaseUser | null; sffUserId: string; profile: UserProfile }> {
+  const { fullName, mobileNumber, email = '', password = '', confirmationResult, otpCode } = params;
+
+  const cleanMobile = mobileNumber.trim().replace(/\D/g, '');
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = fullName.trim();
+
+  let fbUser: FirebaseUser | null = null;
+
+  // 1. Confirm OTP if confirmationResult & otpCode are provided
+  if (confirmationResult && otpCode) {
+    try {
+      const userCred = await confirmationResult.confirm(otpCode);
+      fbUser = userCred.user;
+      if (cleanName && fbUser) {
+        await updateProfile(fbUser, { displayName: cleanName }).catch(() => {});
+      }
+    } catch (otpErr: any) {
+      console.error('OTP confirmation error:', otpErr);
+      if (otpErr?.code === 'auth/invalid-verification-code') {
+        throw new Error('Incorrect OTP entered. Please enter the valid 6-digit SMS code received on your mobile number.');
+      } else if (otpErr?.code === 'auth/code-expired') {
+        throw new Error('The OTP code has expired. Please click "Resend OTP" to receive a new code via SMS.');
+      }
+      throw new Error(otpErr?.message || 'OTP verification failed. Please check the code sent to your phone and try again.');
+    }
+  }
+
+  // 2. Ensure Email/Password Firebase Auth account is created for seamless password logins
+  const emailToUse = cleanEmail || `${cleanMobile}@citizen.selffillforms.app`;
+
+  if (password) {
+    try {
+      const userCred = await createUserWithEmailAndPassword(auth, emailToUse, password);
+      fbUser = userCred.user;
+      if (cleanName && fbUser) {
+        await updateProfile(fbUser, { displayName: cleanName }).catch(() => {});
+      }
+    } catch (emailAuthErr: any) {
+      if (emailAuthErr.code === 'auth/email-already-in-use') {
+        try {
+          const signCred = await signInWithEmailAndPassword(auth, emailToUse, password);
+          fbUser = signCred.user;
+        } catch (signErr) {
+          console.warn('Existing account sign-in check notice:', signErr);
+        }
+      } else {
+        console.warn('Firebase Auth account creation notice:', emailAuthErr);
+      }
+    }
+  }
+
+  // 3. Generate SFF User ID (Example: SFF-U-000001)
+  const sffUserId = await generateNextSffUserId();
+  const targetUid = fbUser?.uid || `sff_user_${cleanMobile}_${Date.now()}`;
+
+  // 4. Create document in users/{uid}
+  const userDocRef = doc(db, 'users', targetUid);
+  const userData: UserProfile = {
+    uid: targetUid,
+    fullName: cleanName,
+    name: cleanName,
+    email: cleanEmail,
+    mobileNumber: cleanMobile,
+    mobile: cleanMobile,
+    role: 'user',
+    accountStatus: 'active',
+    mobileVerified: true,
+    phoneVerified: true,
+    emailVerified: true,
+    profileCompletion: 0,
+    profileCompleted: false,
+    sffUserId: sffUserId,
+    userId: sffUserId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await setDoc(userDocRef, userData, { merge: true });
+
+  // Index references under mobile, email (if provided), and sffUserId
+  if (cleanMobile) {
+    await setDoc(getUserDocRef(cleanMobile), userData, { merge: true }).catch(() => {});
+  }
+  if (cleanEmail) {
+    await setDoc(getUserDocRef(cleanEmail), userData, { merge: true }).catch(() => {});
+  }
+  if (sffUserId) {
+    await setDoc(getUserDocRef(sffUserId), userData, { merge: true }).catch(() => {});
+  }
+
+  return { fbUser, sffUserId, profile: userData };
+}
+
+export async function resendVerificationEmail(user?: FirebaseUser | null): Promise<void> {
+  const currentUser = user || auth.currentUser;
+  if (!currentUser) {
+    throw new Error('No active user account found to resend verification email.');
+  }
+  await sendEmailVerification(currentUser);
+}
+
+export async function checkUserEmailVerificationStatus(user?: FirebaseUser | null): Promise<boolean> {
+  const currentUser = user || auth.currentUser;
+  if (!currentUser) return false;
+
+  await reload(currentUser);
+  const isVerified = currentUser.emailVerified;
+
+  if (isVerified) {
+    try {
+      // Automatically update the user's Firestore record: emailVerified = true
+      const userDocRef = doc(db, 'users', currentUser.uid);
+      await updateDoc(userDocRef, {
+        emailVerified: true,
+        updatedAt: serverTimestamp()
+      });
+
+      if (currentUser.email) {
+        await updateDoc(getUserDocRef(currentUser.email), {
+          emailVerified: true,
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('Firestore emailVerified update warning:', err);
+    }
+  }
+
+  return isVerified;
+}
+
+export async function registerUserWithFirebase(
+  email: string,
+  pass: string,
+  profile: UserProfile
+): Promise<FirebaseUser> {
+  const res = await registerUserWithPhoneAuthAndStore({
+    fullName: profile.name || profile.fullName || 'Citizen User',
+    email: email,
+    mobileNumber: profile.mobile || profile.mobileNumber || '',
+    password: pass
+  });
+  return res.fbUser || auth.currentUser!;
+}
+
+export async function loginUserWithFirebase(
+  identifier: string,
+  pass: string
+): Promise<{ user: FirebaseUser; profile: UserProfile | null }> {
+  const cleanId = identifier.trim();
+
+  if (!cleanId || !pass) {
+    const err: any = new Error('Mobile No., Email or SFF User ID and Password are required.');
+    err.code = 'auth/missing-credentials';
+    throw err;
+  }
+
+  // 1. Look up profile by User ID (SFF-U-000001), Email, or Mobile in Firestore first
+  let existingProfile = await getUserProfileFromFirestore(cleanId.toLowerCase());
+  if (!existingProfile && cleanId.toUpperCase().startsWith('SFF-U-')) {
+    existingProfile = await getUserProfileFromFirestore(cleanId.toUpperCase());
+  }
+
+  // Query fallback by mobileNumber, email or sffUserId in Firestore
+  if (!existingProfile) {
+    try {
+      const usersRef = collection(db, 'users');
+      const mobClean = cleanId.replace(/\D/g, '');
+      if (mobClean.length >= 10) {
+        const qMob = query(usersRef, where('mobileNumber', '==', mobClean));
+        const snapMob = await getDocs(qMob);
+        if (!snapMob.empty) {
+          existingProfile = snapMob.docs[0].data() as UserProfile;
+        }
+      }
+      if (!existingProfile && cleanId.includes('@')) {
+        const qEmail = query(usersRef, where('email', '==', cleanId.toLowerCase()));
+        const snapEmail = await getDocs(qEmail);
+        if (!snapEmail.empty) {
+          existingProfile = snapEmail.docs[0].data() as UserProfile;
+        }
+      }
+      if (!existingProfile && cleanId.toUpperCase().startsWith('SFF-U-')) {
+        const qSff = query(usersRef, where('sffUserId', '==', cleanId.toUpperCase()));
+        const snapSff = await getDocs(qSff);
+        if (!snapSff.empty) {
+          existingProfile = snapSff.docs[0].data() as UserProfile;
+        }
+      }
+    } catch (qErr) {
+      console.warn('Firestore collection query notice:', qErr);
+    }
+  }
+
+  // STRICT REQUIREMENT: If NOT registered in Firestore database, refuse login!
+  if (!existingProfile) {
+    const err: any = new Error('No registered account found in SFF database for this identifier.');
+    err.code = 'auth/user-not-found';
+    throw err;
+  }
+
+  // 2. Determine email handle for Firebase Auth
+  let emailToUse = '';
+  if (existingProfile.email && existingProfile.email.includes('@')) {
+    emailToUse = existingProfile.email.toLowerCase();
+  } else if (existingProfile.mobileNumber || existingProfile.mobile) {
+    const mob = (existingProfile.mobileNumber || existingProfile.mobile).replace(/\D/g, '');
+    emailToUse = `${mob}@citizen.selffillforms.app`;
+  } else if (existingProfile.sffUserId) {
+    emailToUse = `${existingProfile.sffUserId.toLowerCase()}@citizen.selffillforms.app`;
+  } else {
+    emailToUse = `${cleanId.toLowerCase()}@citizen.selffillforms.app`;
+  }
+
+  // 3. Authenticate with Firebase Auth using password
+  const userCredential = await signInWithEmailAndPassword(auth, emailToUse, pass);
+  const fbUser = userCredential.user;
+
+  return { user: fbUser, profile: existingProfile };
+}
+
+export async function loginWithGoogleProvider(): Promise<{ user: FirebaseUser; profile: UserProfile | null }> {
+  const res = await signInWithPopup(auth, googleProvider);
+  const fbUser = res.user;
+
+  let profile = await getUserProfileFromFirestore(fbUser.uid);
+  if (!profile) {
+    profile = {
+      name: fbUser.displayName || 'Citizen User',
+      email: fbUser.email || '',
+      mobile: fbUser.phoneNumber || '',
+      photoUrl: fbUser.photoURL || undefined
+    };
+    await saveUserProfileToFirestore(fbUser.uid, profile);
+  }
+
+  return { user: fbUser, profile };
+}
+
+export async function logoutFirebaseUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function wipeAllFirestoreCollections(): Promise<void> {
+  try {
+    const usersSnap = await getDocs(collection(db, 'users'));
+    usersSnap.forEach((d) => {
+      deleteDoc(d.ref).catch(() => {});
+    });
+    const storeSnap = await getDocs(collection(db, 'admin_store'));
+    storeSnap.forEach((d) => {
+      deleteDoc(d.ref).catch(() => {});
+    });
+  } catch (e) {
+    console.warn('Wipe firestore collections warning:', e);
+  }
+}

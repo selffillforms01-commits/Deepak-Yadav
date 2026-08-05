@@ -15,7 +15,8 @@ import {
   User,
   ShieldCheck,
   Building,
-  Calendar
+  Calendar,
+  Wrench
 } from 'lucide-react';
 import { adminStore } from './adminStore';
 import { AdminFormRecord, FormStatus } from './AdminTypes';
@@ -34,14 +35,20 @@ export const AdminForms: React.FC<AdminFormsProps> = ({ darkMode }) => {
 
   const forms = adminStore.getForms();
 
-  const filteredForms = forms.filter((f) => {
-    const matchesSearch =
-      f.formNumber.toLowerCase().includes(search.toLowerCase()) ||
-      f.applicantName.toLowerCase().includes(search.toLowerCase()) ||
-      f.serviceTitle.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = statusFilter === 'All' || f.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredForms = forms
+    .filter((f) => {
+      const matchesSearch =
+        f.formNumber.toLowerCase().includes(search.toLowerCase()) ||
+        f.applicantName.toLowerCase().includes(search.toLowerCase()) ||
+        f.serviceTitle.toLowerCase().includes(search.toLowerCase());
+      const matchesStatus = statusFilter === 'All' || f.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    })
+    .sort((a, b) => {
+      const timeA = new Date(a.submissionDate).getTime() || 0;
+      const timeB = new Date(b.submissionDate).getTime() || 0;
+      return timeB - timeA;
+    });
 
   const handleProcessReview = (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,6 +203,28 @@ export const AdminForms: React.FC<AdminFormsProps> = ({ darkMode }) => {
                           className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            const staffList = adminStore.getMaintenanceStaff();
+                            if (staffList.length === 0) {
+                              alert('No Maintenance Staff account found! Please create a Maintenance Staff member in Admin Control Panel first.');
+                              return;
+                            }
+                            const primaryStaff = staffList[0];
+                            adminStore.bulkAssignMaintenanceTasks(
+                              [`TASK-F-${f.id}`],
+                              primaryStaff.id,
+                              primaryStaff.name,
+                              'Sent to Maintenance from Forms Queue'
+                            );
+                            alert(`Form #${f.formNumber} assigned to ${primaryStaff.name} with remark "Sent to Maintenance"!`);
+                          }}
+                          title="Send to Maintenance (Assign to Staff)"
+                          className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                        >
+                          <Wrench className="w-3.5 h-3.5" />
                         </button>
 
                         <button

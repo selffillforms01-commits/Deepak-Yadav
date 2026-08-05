@@ -72,6 +72,28 @@ export const AdminReports: React.FC<AdminReportsProps> = ({ darkMode }) => {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const logs = adminStore.getLogs();
+              const csvContent = "data:text/csv;charset=utf-8," 
+                + "Timestamp,Category,Action,Admin,IP\n"
+                + logs.map(l => `"${l.timestamp}","${l.category}","${l.action.replace(/"/g, '""')}","${l.adminName}","${l.ipAddress || '127.0.0.1'}"`).join("\n");
+              const encodedUri = encodeURI(csvContent);
+              const link = document.createElement("a");
+              link.setAttribute("href", encodedUri);
+              link.setAttribute("download", `SFF_Audit_Logs_${new Date().toISOString().slice(0,10)}.csv`);
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+            }}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow flex items-center gap-1.5 cursor-pointer"
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Export Audit Trail (CSV)</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
           <span className="px-3.5 py-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold rounded-xl flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4" /> Approval Rate: {approvalRate}%
           </span>

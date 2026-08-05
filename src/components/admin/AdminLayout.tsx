@@ -6,23 +6,28 @@ import { AdminDashboard } from './AdminDashboard';
 import { AdminUsers } from './AdminUsers';
 import { AdminServices } from './AdminServices';
 import { AdminForms } from './AdminForms';
+import { AdminMaintenance } from './AdminMaintenance';
 import { AdminNotifications } from './AdminNotifications';
 import { AdminReports } from './AdminReports';
+import { AdminAccounts } from './AdminAccounts';
 import { AdminManagement } from './AdminManagement';
 import { AdminSettings } from './AdminSettings';
-import { AdminTab } from './AdminTypes';
+import { AdminTab, AdminUserRecord } from './AdminTypes';
 import { adminStore } from './adminStore';
+import { DesktopGuard } from '../DesktopGuard';
 
 interface AdminLayoutProps {
   onLogout: () => void;
   logoUrl: string;
   onLogoChange?: (url: string) => void;
+  onImpersonateUser?: (user: AdminUserRecord) => void;
 }
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   onLogout,
   logoUrl,
   onLogoChange,
+  onImpersonateUser,
 }) => {
   const [currentTab, setCurrentTab] = useState<AdminTab>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -43,11 +48,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     .filter((f) => f.status === 'Pending' || f.status === 'Under Review').length;
 
   return (
-    <div
-      className={`min-h-screen flex font-sans antialiased transition-colors duration-200 ${
-        darkMode ? 'bg-[#040711] text-slate-100' : 'bg-slate-50 text-slate-900'
-      }`}
-    >
+    <DesktopGuard portalName="Admin" onReturnToUser={onLogout}>
+      <div
+        className={`min-h-screen flex font-sans antialiased transition-colors duration-200 ${
+          darkMode ? 'bg-[#040711] text-slate-100' : 'bg-slate-50 text-slate-900'
+        }`}
+      >
       {/* Collapsible Sidebar */}
       <AdminSidebar
         currentTab={currentTab}
@@ -86,11 +92,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               {currentTab === 'dashboard' && (
                 <AdminDashboard darkMode={darkMode} onNavigateTab={setCurrentTab} />
               )}
-              {currentTab === 'users' && <AdminUsers darkMode={darkMode} />}
+              {currentTab === 'users' && (
+                <AdminUsers darkMode={darkMode} onImpersonateUser={onImpersonateUser} />
+              )}
               {currentTab === 'services' && <AdminServices darkMode={darkMode} />}
               {currentTab === 'forms' && <AdminForms darkMode={darkMode} />}
+              {currentTab === 'maintenance' && <AdminMaintenance darkMode={darkMode} />}
               {currentTab === 'notifications' && <AdminNotifications darkMode={darkMode} />}
               {currentTab === 'reports' && <AdminReports darkMode={darkMode} />}
+              {currentTab === 'accounts' && <AdminAccounts darkMode={darkMode} />}
               {currentTab === 'admins' && <AdminManagement darkMode={darkMode} />}
               {currentTab === 'settings' && (
                 <AdminSettings darkMode={darkMode} onLogoChange={onLogoChange} />
@@ -100,5 +110,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </main>
       </div>
     </div>
+    </DesktopGuard>
   );
 };

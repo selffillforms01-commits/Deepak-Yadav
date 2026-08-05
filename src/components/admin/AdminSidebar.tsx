@@ -5,6 +5,7 @@ import {
   Users,
   FileText,
   Wrench,
+  Hammer,
   ClipboardList,
   Bell,
   BarChart2,
@@ -13,7 +14,8 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
-  ShieldAlert
+  ShieldAlert,
+  Wallet
 } from 'lucide-react';
 import { AdminTab } from './AdminTypes';
 
@@ -53,8 +55,14 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       icon: <ClipboardList className="w-5 h-5" />,
       badge: pendingFormsCount > 0 ? pendingFormsCount : undefined,
     },
+    {
+      id: 'maintenance',
+      label: 'Maintenance & Work',
+      icon: <Hammer className="w-5 h-5" />,
+    },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="w-5 h-5" /> },
     { id: 'reports', label: 'Reports & Analytics', icon: <BarChart2 className="w-5 h-5" /> },
+    { id: 'accounts', label: 'Accounts & Passbook', icon: <Wallet className="w-5 h-5" /> },
     { id: 'admins', label: 'Admin Management', icon: <ShieldCheck className="w-5 h-5" /> },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" /> },
   ];

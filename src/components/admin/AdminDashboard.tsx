@@ -32,11 +32,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   darkMode,
   onNavigateTab,
 }) => {
-  const users = adminStore.getUsers();
-  const services = adminStore.getServices();
-  const forms = adminStore.getForms();
-  const notifications = adminStore.getNotifications();
-  const logs = adminStore.getLogs();
+  const [users, setUsers] = React.useState(() => adminStore.getUsers());
+  const [services, setServices] = React.useState(() => adminStore.getServices());
+  const [forms, setForms] = React.useState(() => adminStore.getForms());
+  const [notifications, setNotifications] = React.useState(() => adminStore.getNotifications());
+  const [logs, setLogs] = React.useState(() => adminStore.getLogs());
+
+  React.useEffect(() => {
+    const handleUpdate = () => {
+      setUsers(adminStore.getUsers());
+      setServices(adminStore.getServices());
+      setForms(adminStore.getForms());
+      setNotifications(adminStore.getNotifications());
+      setLogs(adminStore.getLogs());
+    };
+    handleUpdate();
+    const unsubscribe = adminStore.subscribe(handleUpdate);
+    return () => unsubscribe();
+  }, []);
 
   const activeUsersCount = users.filter((u) => u.status === 'Active').length;
   const pendingFormsCount = forms.filter((f) => f.status === 'Pending' || f.status === 'Under Review').length;

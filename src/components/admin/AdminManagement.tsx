@@ -11,7 +11,8 @@ import {
   Lock,
   CheckCircle2,
   KeyRound,
-  ShieldAlert
+  ShieldAlert,
+  Wrench
 } from 'lucide-react';
 import { adminStore } from './adminStore';
 import { AdminAccountRecord, AdminRole } from './AdminTypes';
@@ -76,20 +77,37 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({ darkMode }) =>
           </p>
         </div>
 
-        <button
-          onClick={() =>
-            setModalAdmin({
-              name: '',
-              email: '',
-              role: 'Operator',
-              status: 'Active',
-            })
-          }
-          className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 flex items-center gap-2 transition-all cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create Admin Account</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={() =>
+              setModalAdmin({
+                name: '',
+                email: '',
+                role: 'Operator',
+                status: 'Active',
+              })
+            }
+            className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 flex items-center gap-2 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Admin Account</span>
+          </button>
+
+          <button
+            onClick={() =>
+              setModalAdmin({
+                name: '',
+                email: '',
+                role: 'Maintenance',
+                status: 'Active',
+              })
+            }
+            className="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-500/20 flex items-center gap-2 transition-all cursor-pointer"
+          >
+            <Wrench className="w-4 h-4 text-cyan-300" />
+            <span>Create Maintenance User</span>
+          </button>
+        </div>
       </div>
 
       {/* Search */}
@@ -194,8 +212,18 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({ darkMode }) =>
           >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-amber-400 flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4" />
-                {modalAdmin.id ? 'Edit Admin Account' : 'Create New Admin Account'}
+                {modalAdmin.role === 'Maintenance' ? (
+                  <Wrench className="w-4 h-4 text-cyan-400" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-amber-400" />
+                )}
+                {modalAdmin.id
+                  ? modalAdmin.role === 'Maintenance'
+                    ? 'Edit Maintenance User Account'
+                    : 'Edit Admin Account'
+                  : modalAdmin.role === 'Maintenance'
+                  ? 'Create Maintenance User'
+                  : 'Create New Admin Account'}
               </h3>
               <button
                 type="button"

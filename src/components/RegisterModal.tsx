@@ -1,495 +1,788 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, User, Mail, Phone, Lock, Eye, EyeOff, UserPlus, CheckCircle2, ShieldCheck, ArrowRight, MapPin, Globe, Copy, Check } from 'lucide-react';
-import { adminStore } from './admin/adminStore';
+import {
+  X,
+  User,
+  Mail,
+  Phone,
+  Lock,
+  Eye,
+  EyeOff,
+  UserPlus,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Check,
+  ArrowRight,
+  Smartphone,
+  KeyRound
+} from 'lucide-react';
+import { UserProfile } from '../types';
+import {
+  setupRecaptchaVerifier,
+  sendPhoneOtp,
+  registerUserWithPhoneAuthAndStore
+} from '../lib/firestoreService';
+import { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 
 interface RegisterModalProps {
   isOpen: boolean;
   onClose: () => void;
   logoUrl: string;
+  onRegisterSuccess?: (registeredUser: UserProfile) => void;
 }
 
-export const RegisterModal: React.FC<RegisterModalProps> = ({ isOpen, onClose, logoUrl }) => {
-  const [form, setForm] = useState({
-    fullName: '',
-    email: '',
-    mobile: '',
-    // Address Details
-    addressAt: '',
-    gramPanchayat: '',
-    postOffice: '',
-    policeStation: '',
-    block: '',
-    district: '',
-    state: '',
-    pincode: '',
-    country: 'India',
-    // Passwords
-    password: '',
-    confirmPassword: '',
-    agreeTerms: true
-  });
+export const RegisterModal: React.FC<RegisterModalProps> = ({
+  isOpen,
+  onClose,
+  logoUrl,
+  onRegisterSuccess
+}) => {
+  // Form Input States
+  const [fullName, setFullName] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
+  // UI Control States
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // Field Touched / Focus tracking for inline error messages
+  const [touched, setTouched] = useState<{
+    fullName?: boolean;
+    mobileNumber?: boolean;
+    email?: boolean;
+    password?: boolean;
+    confirmPassword?: boolean;
+  }>({});
+
+  // Operational States
   const [loading, setLoading] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [error, setError] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Phone OTP Verification States
+  const [otpScreen, setOtpScreen] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpNotice, setOtpNotice] = useState<{
+    type: 'info' | 'error' | 'success';
+    text: string;
+  } | null>(null);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [registrationSuccess, setRegistrationSuccess] = useState(false);
+  const [createdProfile, setCreatedProfile] = useState<UserProfile | null>(null);
+
+  // Reset form when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setFullName('');
+      setMobileNumber('');
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
+      setTouched({});
+      setLoading(false);
+      setErrorMessage('');
+      setOtpScreen(false);
+      setOtpCode('');
+      setConfirmationResult(null);
+      setResendCooldown(0);
+      setOtpNotice(null);
+      setVerifyingOtp(false);
+      setRegistrationSuccess(false);
+      setCreatedProfile(null);
+    }
+  }, [isOpen]);
+
+  // Resend cooldown timer
+  useEffect(() => {
+    if (resendCooldown > 0) {
+      const timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [resendCooldown]);
+
+  // --- VALIDATION RULES ---
+  // 1. Full Name (Required, cannot be empty)
+  const isFullNameValid = fullName.trim().length > 0;
+
+  // 2. Mobile Number (Required, Indian 10-digit format starting 6-9)
+  const mobileClean = mobileNumber.trim().replace(/\D/g, '');
+  const mobileRegex = /^[6-9]\d{9}$/;
+  const isMobileValid = mobileRegex.test(mobileClean);
+
+  // 3. Email (Optional - validate format only if provided)
+  const emailTrimmed = email.trim();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const isEmailValid = emailTrimmed === '' || emailRegex.test(emailTrimmed);
+
+  // 4. Password (Required: at least 8 chars, 1 uppercase, 1 lowercase, 1 number, 1 special char)
+  const passLength = password.length >= 8;
+  const passUpper = /[A-Z]/.test(password);
+  const passLower = /[a-z]/.test(password);
+  const passNumber = /\d/.test(password);
+  const passSpecial = /[@$!%*?&#^()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
+  const isPasswordValid = passLength && passUpper && passLower && passNumber && passSpecial;
+
+  // 5. Confirm Password (Required, must match Password)
+  const isConfirmPasswordValid = confirmPassword.length > 0 && confirmPassword === password;
+
+  const isFormValid =
+    isFullNameValid &&
+    isMobileValid &&
+    isEmailValid &&
+    isPasswordValid &&
+    isConfirmPasswordValid;
+
+  const markTouched = (field: keyof typeof touched) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+  };
+
+  // --- STEP 1: SUBMIT REGISTRATION FORM & TRIGGER PHONE OTP ---
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setErrorMessage('');
 
-    if (!form.fullName.trim()) {
-      setError('Please enter your Full Name');
-      return;
-    }
-    if (!form.mobile.trim() || form.mobile.length < 10) {
-      setError('Please enter a valid 10-digit Mobile Number');
-      return;
-    }
-    if (!form.email.trim() || !form.email.includes('@')) {
-      setError('Please enter a valid Email ID');
-      return;
-    }
-    if (!form.addressAt.trim()) {
-      setError('Please enter At / Village / Ward');
-      return;
-    }
-    if (!form.district.trim()) {
-      setError('Please enter District');
-      return;
-    }
-    if (!form.state.trim()) {
-      setError('Please enter State');
-      return;
-    }
-    if (!form.pincode.trim() || form.pincode.length < 6) {
-      setError('Please enter a valid 6-digit Pincode');
-      return;
-    }
-    if (!form.password || form.password.length < 6) {
-      setError('Password must be at least 6 characters long');
-      return;
-    }
-    if (form.password !== form.confirmPassword) {
-      setError('Password and Confirm Password do not match');
-      return;
-    }
-    if (!form.agreeTerms) {
-      setError('You must accept the terms & government portal guidelines');
+    if (!isFormValid) {
+      setTouched({
+        fullName: true,
+        mobileNumber: true,
+        email: true,
+        password: true,
+        confirmPassword: true
+      });
+      setErrorMessage('Please correct all highlighted fields before submitting.');
       return;
     }
 
     setLoading(true);
-    setTimeout(() => {
+
+    try {
+      const verifier = setupRecaptchaVerifier('recaptcha-container');
+      const result = await sendPhoneOtp(mobileClean, verifier);
+      setConfirmationResult(result);
+      setOtpNotice({
+        type: 'info',
+        text: `A 6-digit verification OTP has been sent via SMS to +91 ${mobileClean}. Please check your phone.`
+      });
       setLoading(false);
-      setSubmitted(true);
-    }, 900);
+      setOtpScreen(true);
+      setResendCooldown(30);
+    } catch (err: any) {
+      setLoading(false);
+      console.error('Firebase Phone Auth SMS error:', err);
+      let msg = err.message || 'Failed to send SMS OTP. Please check your mobile number and try again.';
+      if (err.code === 'auth/operation-not-allowed' || (err.message && err.message.includes('region enabled'))) {
+        msg = 'Firebase SMS Region Policy: Please enable Phone Auth and India (+91) SMS region in Firebase Console (Authentication > Settings > SMS Region Policy) to send real SMS.';
+      } else if (err.code === 'auth/invalid-phone-number') {
+        msg = 'Invalid mobile number. Please enter a valid 10-digit mobile number.';
+      } else if (err.code === 'auth/too-many-requests') {
+        msg = 'Too many requests sent to this number. Please wait a few minutes before trying again.';
+      } else if (err.code === 'auth/captcha-check-failed') {
+        msg = 'reCAPTCHA verification failed. Please try again.';
+      }
+      setErrorMessage(msg);
+    }
   };
 
-  const handleDone = () => {
-    setSubmitted(false);
-    setForm({
-      fullName: '',
-      email: '',
-      mobile: '',
-      addressAt: '',
-      gramPanchayat: '',
-      postOffice: '',
-      policeStation: '',
-      block: '',
-      district: '',
-      state: '',
-      pincode: '',
-      country: 'India',
-      password: '',
-      confirmPassword: '',
-      agreeTerms: true
-    });
-    onClose();
+  // --- STEP 2: RESEND PHONE OTP ---
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0) return;
+    setOtpNotice(null);
+    setLoading(true);
+
+    try {
+      let verifier = (window as any).recaptchaVerifier;
+      if (!verifier) {
+        verifier = setupRecaptchaVerifier('recaptcha-container');
+      }
+      const newResult = await sendPhoneOtp(mobileClean, verifier);
+      setConfirmationResult(newResult);
+      setOtpNotice({
+        type: 'success',
+        text: `A new 6-digit OTP has been sent via SMS to +91 ${mobileClean}.`
+      });
+      setLoading(false);
+      setResendCooldown(30);
+    } catch (err: any) {
+      setLoading(false);
+      console.error('Resend OTP Error:', err);
+      let msg = err.message || 'Failed to resend SMS OTP. Please try again.';
+      if (err.code === 'auth/operation-not-allowed' || (err.message && err.message.includes('region enabled'))) {
+        msg = 'Firebase SMS Region Policy: Please enable Phone Auth and India (+91) SMS region in Firebase Console (Authentication > Settings > SMS Region Policy) to send real SMS.';
+      } else if (err.code === 'auth/too-many-requests') {
+        msg = 'Too many SMS requests sent. Please wait before trying again.';
+      }
+      setOtpNotice({
+        type: 'error',
+        text: msg
+      });
+    }
+  };
+
+  // --- STEP 3: VERIFY OTP CODE & CREATE FIRESTORE USER RECORD ---
+  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = otpCode.trim();
+
+    if (cleanOtp.length < 6) {
+      setOtpNotice({
+        type: 'error',
+        text: 'Please enter the complete 6-digit OTP code.'
+      });
+      return;
+    }
+
+    if (!confirmationResult) {
+      setOtpNotice({
+        type: 'error',
+        text: 'OTP session expired. Please click "Resend OTP" to request a new code via SMS.'
+      });
+      return;
+    }
+
+    setVerifyingOtp(true);
+    setOtpNotice(null);
+
+    try {
+      const { profile } = await registerUserWithPhoneAuthAndStore({
+        fullName: fullName.trim(),
+        mobileNumber: mobileClean,
+        email: emailTrimmed,
+        password: password,
+        confirmationResult: confirmationResult,
+        otpCode: cleanOtp
+      });
+
+      setVerifyingOtp(false);
+      setRegistrationSuccess(true);
+      setCreatedProfile(profile);
+
+      if (onRegisterSuccess) {
+        onRegisterSuccess(profile);
+      }
+    } catch (err: any) {
+      setVerifyingOtp(false);
+      console.error('OTP Verification / Registration Error:', err);
+
+      if (err.code === 'auth/invalid-verification-code') {
+        setOtpNotice({
+          type: 'error',
+          text: 'The OTP code you entered is invalid. Please enter the correct 6-digit code sent to your phone.'
+        });
+      } else if (err.code === 'auth/code-expired') {
+        setOtpNotice({
+          type: 'error',
+          text: 'The OTP code has expired. Please click "Resend OTP" for a new code.'
+        });
+      } else {
+        setOtpNotice({
+          type: 'error',
+          text: err.message || 'OTP verification failed. Please check the code and try again.'
+        });
+      }
+    }
   };
 
   if (!isOpen) return null;
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-md">
+        {/* Hidden reCAPTCHA container */}
+        <div id="recaptcha-container"></div>
+
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          transition={{ duration: 0.2 }}
-          className="relative w-full max-w-2xl bg-white rounded-[24px] shadow-2xl border border-slate-200 overflow-hidden my-4 max-h-[92vh] flex flex-col"
+          transition={{ duration: 0.25, ease: 'easeOut' }}
+          className="relative w-full max-w-lg bg-white/95 backdrop-blur-2xl rounded-[28px] sm:rounded-[32px] shadow-[0_25px_60px_rgba(11,59,140,0.18)] border border-white/80 overflow-hidden my-auto"
         >
-          {/* Close Button Top Right */}
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 z-10 p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors"
-            title="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {/* Header Banner */}
+          <div className="relative bg-gradient-to-r from-[#0B3B8C] via-[#104db8] to-[#0B3B8C] px-6 py-5 text-white flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center shadow-inner">
+                <img
+                  src={logoUrl}
+                  alt="SFF Logo"
+                  className="h-7 w-auto object-contain"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight">
+                  {registrationSuccess
+                    ? 'Registration Complete'
+                    : otpScreen
+                    ? 'Mobile OTP Verification'
+                    : 'New Citizen Registration'}
+                </h2>
+                <p className="text-xs text-blue-100 font-medium">
+                  Self Fill Forms Portal
+                </p>
+              </div>
+            </div>
 
-          <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
-            {!submitted ? (
-              <form onSubmit={handleSubmit} className="space-y-5">
-                {/* Logo Banner */}
-                <div className="text-center py-2.5 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-center gap-3 px-4">
-                  <img
-                    src={logoUrl}
-                    alt="SFF Logo"
-                    className="h-11 w-auto object-contain"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="text-left">
-                    <div className="text-xs font-bold text-[#0B3B8C]">Self Fill Forms Registration</div>
-                    <div className="text-[10px] text-slate-500">Smart Form Assistant | Citizen Service Helper</div>
-                  </div>
-                </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+              aria-label="Close Modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-                {error && (
-                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium">
-                    {error}
-                  </div>
-                )}
-
-                {/* Section 1: Personal Information */}
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <User className="w-4 h-4 text-[#0B3B8C]" />
-                    <h4 className="text-xs font-bold text-[#0B3B8C] uppercase tracking-wider">
-                      1. Personal & Contact Details
-                    </h4>
-                  </div>
-
-                  {/* Full Name */}
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Full Name <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                      <input
-                        type="text"
-                        required
-                        value={form.fullName}
-                        onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Mobile & Email Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Mobile No. <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type="tel"
-                          required
-                          value={form.mobile}
-                          onChange={(e) => setForm({ ...form, mobile: e.target.value })}
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Email ID <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type="email"
-                          required
-                          value={form.email}
-                          onChange={(e) => setForm({ ...form, email: e.target.value })}
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 2: Address Details */}
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <MapPin className="w-4 h-4 text-[#0B3B8C]" />
-                    <h4 className="text-xs font-bold text-[#0B3B8C] uppercase tracking-wider">
-                      2. Address Details (पता विवरण)
-                    </h4>
-                  </div>
-
-                  {/* At (Village / Ward / House No.) */}
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      At (Village / Ward / House No.) <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.addressAt}
-                      onChange={(e) => setForm({ ...form, addressAt: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                    />
-                  </div>
-
-                  {/* Gram Panchayat & Post Office */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Gram Panchayat
-                      </label>
-                      <input
-                        type="text"
-                        value={form.gramPanchayat}
-                        onChange={(e) => setForm({ ...form, gramPanchayat: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Post Office
-                      </label>
-                      <input
-                        type="text"
-                        value={form.postOffice}
-                        onChange={(e) => setForm({ ...form, postOffice: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Police Station & Block */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Police Station
-                      </label>
-                      <input
-                        type="text"
-                        value={form.policeStation}
-                        onChange={(e) => setForm({ ...form, policeStation: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Block
-                      </label>
-                      <input
-                        type="text"
-                        value={form.block}
-                        onChange={(e) => setForm({ ...form, block: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {/* District & State */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        District <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={form.district}
-                        onChange={(e) => setForm({ ...form, district: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        State <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={form.state}
-                        onChange={(e) => setForm({ ...form, state: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Pincode & Country */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Pincode <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={6}
-                        value={form.pincode}
-                        onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Country <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type="text"
-                          required
-                          value={form.country}
-                          onChange={(e) => setForm({ ...form, country: e.target.value })}
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 3: Password Security */}
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <Lock className="w-4 h-4 text-[#0B3B8C]" />
-                    <h4 className="text-xs font-bold text-[#0B3B8C] uppercase tracking-wider">
-                      3. Account Password
-                    </h4>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Password <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          value={form.password}
-                          onChange={(e) => setForm({ ...form, password: e.target.value })}
-                          className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Confirm Password <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type={showConfirmPassword ? 'text' : 'password'}
-                          required
-                          value={form.confirmPassword}
-                          onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-                          className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                        >
-                          {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Terms Agreement */}
-                <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={form.agreeTerms}
-                    onChange={(e) => setForm({ ...form, agreeTerms: e.target.checked })}
-                    className="mt-0.5 rounded text-[#0B3B8C] focus:ring-[#0B3B8C]"
-                  />
-                  <span className="text-[11px] text-slate-600 leading-tight">
-                    I agree to the <strong className="text-slate-800">Self Fill Forms Portal Terms & Conditions</strong> for citizen auto-fill service.
-                  </span>
-                </label>
-
-                {/* Action Buttons */}
-                <div className="pt-2 flex gap-3">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="flex-1 py-3 px-4 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex-1 py-3 px-4 bg-[#0B3B8C] hover:bg-[#082d6b] text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/15 flex items-center justify-center gap-2 transition-all disabled:opacity-60"
-                  >
-                    {loading ? (
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <span>Register Citizen Account</span>
-                        <ArrowRight className="w-4 h-4 text-[#E5A100]" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="text-center py-6 space-y-4"
-              >
-                <div className="w-14 h-14 mx-auto bg-green-100 text-green-600 rounded-full flex items-center justify-center shadow-md">
-                  <CheckCircle2 className="w-8 h-8" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="text-lg font-bold text-slate-900">Registration Successful!</h4>
-                  <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                    Citizen Account registered for <strong className="text-slate-800">{form.fullName}</strong> (<span className="text-[#0B3B8C] font-semibold">{form.email}</span>).
+          {/* Modal Body */}
+          <div className="p-6 sm:p-8 max-h-[82vh] overflow-y-auto space-y-5">
+            {!otpScreen && !registrationSuccess ? (
+              /* ==================== REGISTRATION FORM ==================== */
+              <form onSubmit={handleRegisterSubmit} className="space-y-4" noValidate>
+                <div className="text-center sm:text-left space-y-1 pb-1">
+                  <h3 className="text-base font-bold text-slate-800">
+                    Create Your Citizen Account
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Enter your registration details below. Mobile OTP verification is required.
                   </p>
                 </div>
 
-                <div className="p-4 bg-blue-50/80 border border-blue-100 rounded-xl text-xs text-slate-600 text-left space-y-2">
-                  <div className="font-bold text-[#0B3B8C] flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-[#E5A100]" />
-                    <span>Registered Address Details</span>
+                {/* Global Error Message */}
+                {errorMessage && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs flex items-start gap-2.5 shadow-sm"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span className="font-medium leading-relaxed">{errorMessage}</span>
+                  </motion.div>
+                )}
+
+                {/* Field 1: Full Name */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Full Name <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      onBlur={() => markTouched('fullName')}
+                      placeholder="Enter your full legal name"
+                      className={`w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.fullName && !isFullNameValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.fullName && isFullNameValid
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    {touched.fullName && isFullNameValid && (
+                      <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-600 leading-relaxed font-mono bg-white p-2.5 rounded-lg border border-slate-200/80">
-                    <div><strong>At:</strong> {form.addressAt}</div>
-                    {form.gramPanchayat && <div><strong>Panchayat:</strong> {form.gramPanchayat}</div>}
-                    {form.postOffice && <div><strong>P.O.:</strong> {form.postOffice}</div>}
-                    {form.policeStation && <div><strong>P.S.:</strong> {form.policeStation}</div>}
-                    {form.block && <div><strong>Block:</strong> {form.block}</div>}
-                    <div><strong>District & State:</strong> {form.district}, {form.state} - {form.pincode}</div>
-                    <div><strong>Country:</strong> {form.country}</div>
+                  {touched.fullName && !isFullNameValid && (
+                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
+                      <AlertCircle className="w-3 h-3" /> Full Name is required and cannot be empty.
+                    </p>
+                  )}
+                </div>
+
+                {/* Field 2: Mobile Number */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Mobile Number <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <div className="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1 text-slate-500 text-xs font-semibold select-none border-r border-slate-200 pr-2">
+                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      <span>+91</span>
+                    </div>
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      value={mobileNumber}
+                      onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, ''))}
+                      onBlur={() => markTouched('mobileNumber')}
+                      placeholder="10-digit Indian mobile number"
+                      className={`w-full pl-20 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.mobileNumber && !isMobileValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.mobileNumber && isMobileValid
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    {touched.mobileNumber && isMobileValid && (
+                      <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
+                    )}
                   </div>
+                  {touched.mobileNumber && !isMobileValid && (
+                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
+                      <AlertCircle className="w-3 h-3" /> Mobile number must be exactly 10 digits (starting with 6, 7, 8, or 9).
+                    </p>
+                  )}
+                </div>
+
+                {/* Field 3: Email (Optional) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Email Address
+                    </label>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider px-2 py-0.5 bg-slate-100 rounded-md">
+                      Optional
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      onBlur={() => markTouched('email')}
+                      placeholder="name@example.com (optional)"
+                      className={`w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.email && !isEmailValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.email && isEmailValid && emailTrimmed !== ''
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    {touched.email && isEmailValid && emailTrimmed !== '' && (
+                      <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
+                    )}
+                  </div>
+                  {touched.email && !isEmailValid && (
+                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
+                      <AlertCircle className="w-3 h-3" /> Please enter a valid email address format.
+                    </p>
+                  )}
+                </div>
+
+                {/* Field 4: Password */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onBlur={() => markTouched('password')}
+                      placeholder="Create account password"
+                      className={`w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.password && !isPasswordValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.password && isPasswordValid
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  {/* Password Requirements List */}
+                  <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1.5 text-[11px]">
+                    <p className="font-semibold text-slate-600 text-[10px] uppercase tracking-wider">
+                      Password Requirements:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-600">
+                      <div className={`flex items-center gap-1.5 ${passLength ? 'text-emerald-600 font-medium' : ''}`}>
+                        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${passLength ? 'bg-emerald-500 text-white' : 'bg-slate-200'}`}>
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                        <span>At least 8 characters</span>
+                      </div>
+
+                      <div className={`flex items-center gap-1.5 ${passUpper ? 'text-emerald-600 font-medium' : ''}`}>
+                        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${passUpper ? 'bg-emerald-500 text-white' : 'bg-slate-200'}`}>
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                        <span>1 Uppercase letter (A-Z)</span>
+                      </div>
+
+                      <div className={`flex items-center gap-1.5 ${passLower ? 'text-emerald-600 font-medium' : ''}`}>
+                        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${passLower ? 'bg-emerald-500 text-white' : 'bg-slate-200'}`}>
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                        <span>1 Lowercase letter (a-z)</span>
+                      </div>
+
+                      <div className={`flex items-center gap-1.5 ${passNumber ? 'text-emerald-600 font-medium' : ''}`}>
+                        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${passNumber ? 'bg-emerald-500 text-white' : 'bg-slate-200'}`}>
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                        <span>1 Number (0-9)</span>
+                      </div>
+
+                      <div className={`flex items-center gap-1.5 ${passSpecial ? 'text-emerald-600 font-medium' : ''} sm:col-span-2`}>
+                        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${passSpecial ? 'bg-emerald-500 text-white' : 'bg-slate-200'}`}>
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                        <span>1 Special character (!@#$%^&*)</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Field 5: Confirm Password */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Confirm Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onBlur={() => markTouched('confirmPassword')}
+                      placeholder="Re-enter password to confirm"
+                      className={`w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.confirmPassword && !isConfirmPasswordValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.confirmPassword && isConfirmPasswordValid
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
+                    >
+                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  {touched.confirmPassword && !isConfirmPasswordValid && (
+                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
+                      <AlertCircle className="w-3 h-3" /> Confirm Password must match Password.
+                    </p>
+                  )}
+                </div>
+
+                {/* Submit Register Button */}
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={!isFormValid || loading}
+                    className={`w-full py-3.5 px-5 rounded-2xl font-bold text-xs sm:text-sm text-white shadow-lg flex items-center justify-center gap-2 transition-all ${
+                      !isFormValid || loading
+                        ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                        : 'bg-gradient-to-r from-[#0B3B8C] to-[#1453c2] hover:from-[#082d6b] hover:to-[#0B3B8C] hover:shadow-xl active:scale-[0.99]'
+                    }`}
+                  >
+                    {loading ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Sending Mobile Verification OTP...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Smartphone className="w-4 h-4" />
+                        <span>Register & Send Mobile OTP</span>
+                      </>
+                    )}
+                  </button>
+
+                  {!isFormValid && (
+                    <p className="text-[11px] text-center text-slate-400 font-medium mt-2">
+                      Please satisfy all required fields above to proceed with OTP verification.
+                    </p>
+                  )}
+                </div>
+              </form>
+            ) : otpScreen && !registrationSuccess ? (
+              /* ==================== PHONE OTP VERIFICATION SCREEN ==================== */
+              <motion.form
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                onSubmit={handleVerifyOtpSubmit}
+                className="space-y-5 text-center"
+              >
+                {/* Header Graphic */}
+                <div className="space-y-2">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 border border-blue-200 text-[#0B3B8C] flex items-center justify-center shadow-sm">
+                    <KeyRound className="w-7 h-7" />
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Enter Verification OTP
+                  </h3>
+                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                    An OTP was sent to your mobile number:
+                    <br />
+                    <strong className="text-slate-800 font-semibold text-sm">
+                      +91 {mobileClean}
+                    </strong>
+                  </p>
+                </div>
+
+                {/* Notice Banner */}
+                {otpNotice && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className={`p-3.5 rounded-2xl text-xs flex items-start gap-2.5 text-left shadow-sm ${
+                      otpNotice.type === 'error'
+                        ? 'bg-rose-50 border border-rose-200 text-rose-700'
+                        : otpNotice.type === 'success'
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                        : 'bg-blue-50 border border-blue-200 text-blue-800'
+                    }`}
+                  >
+                    {otpNotice.type === 'error' ? (
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                    )}
+                    <span className="font-medium leading-relaxed">{otpNotice.text}</span>
+                  </motion.div>
+                )}
+
+                {/* OTP Input Field */}
+                <div className="space-y-2 pt-1">
+                  <label className="block text-xs font-semibold text-slate-700 text-left">
+                    6-Digit Mobile Verification Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter 6-digit OTP"
+                    className="w-full text-center tracking-[0.35em] text-lg font-mono font-bold py-3 bg-slate-50 rounded-2xl border border-slate-300 focus:border-[#0B3B8C] focus:ring-4 focus:ring-blue-100 focus:outline-none transition-all placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 placeholder:text-xs"
+                    autoFocus
+                  />
+                  <p className="text-[11px] text-slate-400 text-left">
+                    Please check your SMS messages for the code.
+                  </p>
+                </div>
+
+                {/* Verification Action Buttons */}
+                <div className="space-y-3 pt-2">
+                  <button
+                    type="submit"
+                    disabled={verifyingOtp || otpCode.trim().length < 6}
+                    className={`w-full py-3.5 px-5 rounded-2xl font-bold text-xs sm:text-sm text-white shadow-lg flex items-center justify-center gap-2 transition-all ${
+                      verifyingOtp || otpCode.trim().length < 6
+                        ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                        : 'bg-gradient-to-r from-[#0B3B8C] to-[#1453c2] hover:from-[#082d6b] hover:to-[#0B3B8C] hover:shadow-xl active:scale-[0.99]'
+                    }`}
+                  >
+                    {verifyingOtp ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Verifying OTP & Creating Account...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Verify OTP & Complete Registration</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center justify-between pt-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setOtpScreen(false)}
+                      className="text-slate-500 hover:text-slate-800 font-medium transition-colors"
+                    >
+                      ← Back to edit details
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResendOtp}
+                      disabled={resendCooldown > 0 || loading}
+                      className={`font-semibold flex items-center gap-1.5 transition-colors ${
+                        resendCooldown > 0 || loading
+                          ? 'text-slate-400 cursor-not-allowed'
+                          : 'text-[#0B3B8C] hover:underline'
+                      }`}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </motion.form>
+            ) : (
+              /* ==================== REGISTRATION SUCCESS VIEW ==================== */
+              <motion.div
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="space-y-6 text-center py-2"
+              >
+                <div className="w-16 h-16 mx-auto rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/30">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-full">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>SFF User ID: {createdProfile?.sffUserId || 'SFF-U-000001'}</span>
+                  </div>
+
+                  <h3 className="text-xl font-bold text-slate-900">
+                    Registration Successful!
+                  </h3>
+                  <p className="text-xs text-slate-600 max-w-sm mx-auto">
+                    Welcome to Self Fill Forms, <strong>{fullName}</strong>! Your account has been verified and activated.
+                  </p>
+                </div>
+
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-left space-y-2 text-xs text-slate-700">
+                  <div className="flex justify-between py-1 border-b border-slate-200">
+                    <span className="text-slate-500 font-medium">SFF User ID:</span>
+                    <strong className="font-semibold text-slate-900">{createdProfile?.sffUserId}</strong>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-200">
+                    <span className="text-slate-500 font-medium">Full Name:</span>
+                    <strong className="font-semibold text-slate-900">{fullName}</strong>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-200">
+                    <span className="text-slate-500 font-medium">Mobile Number:</span>
+                    <strong className="font-semibold text-slate-900">+91 {mobileClean}</strong>
+                  </div>
+                  {emailTrimmed && (
+                    <div className="flex justify-between py-1">
+                      <span className="text-slate-500 font-medium">Email Address:</span>
+                      <strong className="font-semibold text-slate-900">{emailTrimmed}</strong>
+                    </div>
+                  )}
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleDone}
-                  className="w-full py-3 bg-[#0B3B8C] hover:bg-[#082d6b] text-white font-bold text-xs rounded-xl shadow transition-all"
+                  onClick={onClose}
+                  className="w-full py-3.5 px-6 bg-gradient-to-r from-[#0B3B8C] to-[#1453c2] hover:from-[#082d6b] hover:to-[#0B3B8C] text-white font-bold text-xs sm:text-sm rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.99] transition-all flex items-center justify-center gap-2"
                 >
-                  Proceed to Login
+                  <span>Proceed to Citizen Login</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </motion.div>
             )}

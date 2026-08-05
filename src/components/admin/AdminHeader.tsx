@@ -13,7 +13,8 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
-  Server
+  Server,
+  ArrowLeft
 } from 'lucide-react';
 import { adminStore } from './adminStore';
 import { AdminNotificationRecord } from './AdminTypes';
@@ -41,8 +42,17 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [notifications, setNotifications] = useState<AdminNotificationRecord[]>(() => adminStore.getNotifications());
 
-  const notifications: AdminNotificationRecord[] = adminStore.getNotifications();
+  React.useEffect(() => {
+    const handleUpdate = () => {
+      setNotifications(adminStore.getNotifications());
+    };
+    handleUpdate();
+    const unsubscribe = adminStore.subscribe(handleUpdate);
+    return () => unsubscribe();
+  }, []);
+
   const settings = adminStore.getSettings();
 
   return (
@@ -53,8 +63,18 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           : 'bg-white/90 border-slate-200 text-slate-800 shadow-2xs'
       }`}
     >
-      {/* Left: Global Search Input */}
+      {/* Left: Back Button & Global Search Input */}
       <div className="flex items-center gap-3 flex-1 max-w-md">
+        <button
+          type="button"
+          onClick={() => onNavigateTab('dashboard')}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold text-xs bg-[#0B3B8C] text-white hover:bg-blue-800 transition-colors cursor-pointer shrink-0"
+          title="Back to Dashboard"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back</span>
+        </button>
+
         <div
           className={`relative w-full flex items-center rounded-xl border transition-all ${
             darkMode

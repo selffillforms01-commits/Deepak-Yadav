@@ -13,15 +13,16 @@ import {
   UserPlus,
   ShieldCheck
 } from 'lucide-react';
-import { LoginFormState, PortalRoute } from '../types';
+import { LoginFormState, PortalRoute, UserProfile } from '../types';
 import { ForgotPasswordModal } from './ForgotPasswordModal';
 import { HelpSupportModal } from './HelpSupportModal';
 import { AdminMaintenanceModal } from './AdminMaintenanceModal';
 import { RegisterModal } from './RegisterModal';
+import { loginUserWithFirebase, getUserProfileFromFirestore, saveUserProfileToFirestore, loginWithGoogleProvider } from '../lib/firestoreService';
 
 interface LoginPageProps {
   onNavigate: (route: PortalRoute) => void;
-  onLoginSuccess?: (username: string) => void;
+  onLoginSuccess?: (username: string, registeredProfile?: UserProfile) => void;
   logoUrl: string;
   onLogoChange: (newUrl: string) => void;
 }
@@ -43,6 +44,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [loading, setLoading] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [lastRegisteredUser, setLastRegisteredUser] = useState<UserProfile | null>(null);
 
   // Modals
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -50,12 +52,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!form.usernameOrEmail.trim()) {
-      setErrorMsg('Please enter your Username or Email address.');
+      setErrorMsg('Please enter your Mobile No. or Email address.');
       return;
     }
 
@@ -64,21 +66,60 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       return;
     }
 
+    const inputUser = form.usernameOrEmail.trim();
+    const inputPass = form.password.trim();
+
+    // Check for Permanent Admin Credentials (DeepakSFF / DeepakSFF1997 or admin / admin123)
+    if (
+      (inputUser === 'DeepakSFF' && inputPass === 'DeepakSFF1997') ||
+      (inputUser.toLowerCase() === 'admin' && inputPass === 'admin123')
+    ) {
+      setLoading(false);
+      setLoginSuccess(true);
+      setTimeout(() => {
+        onNavigate('admin-dashboard');
+      }, 400);
+      return;
+    }
+
     setLoading(true);
 
-    // Simulate login process and automatically redirect
-    setTimeout(() => {
+    try {
+      const { user: fbUser, profile } = await loginUserWithFirebase(form.usernameOrEmail, form.password);
+
+      let profileToUse = profile || lastRegisteredUser;
+      if (!profileToUse) {
+        profileToUse = {
+          name: fbUser.displayName || form.usernameOrEmail.split('@')[0],
+          email: fbUser.email || form.usernameOrEmail,
+          mobile: fbUser.phoneNumber || ''
+        };
+        await saveUserProfileToFirestore(fbUser.uid, profileToUse);
+      }
+
       setLoading(false);
       setLoginSuccess(true);
       setTimeout(() => {
         if (onLoginSuccess) {
-          onLoginSuccess(form.usernameOrEmail);
+          onLoginSuccess(form.usernameOrEmail, profileToUse || undefined);
         } else {
           onNavigate('dashboard');
         }
       }, 500);
-    }, 800);
+    } catch (err: any) {
+      console.warn('Firebase login error:', err);
+      setLoading(false);
+
+      if (err.code === 'auth/user-not-found' || (err.message && err.message.includes('not found'))) {
+        setErrorMsg('No registered account found with this Mobile No., Email or SFF ID. Please complete "New Citizen Registration" first.');
+      } else if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential' || err.code === 'auth/invalid-password') {
+        setErrorMsg('Incorrect password. Please enter the correct password you created during registration.');
+      } else {
+        setErrorMsg(err.message || 'Login failed. Please enter correct credentials or register your account first.');
+      }
+    }
   };
+
 
   return (
     <div className="relative min-h-screen flex flex-col justify-between p-3 sm:p-6 lg:p-8 z-10 w-full max-w-full overflow-x-hidden">
@@ -150,10 +191,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </motion.div>
               )}
 
-              {/* Username / Email Field */}
+              {/* Mobile No. / Email Field */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-bold text-[#0B3B8C] uppercase tracking-wider ml-0.5">
-                  Username / Email
+                  Mobile No. or Email
                 </label>
                 <div className="relative group">
                   <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-[#0B3B8C] transition-colors">
@@ -164,7 +205,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     required
                     value={form.usernameOrEmail}
                     onChange={(e) => setForm({ ...form, usernameOrEmail: e.target.value })}
-                    placeholder="Enter your username or email"
+                    placeholder="Enter your mobile no. or email"
                     className="w-full pl-11 pr-4 h-12 bg-slate-50/90 border border-slate-200 rounded-2xl text-sm text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:bg-white focus:border-[#0B3B8C] transition-all"
                   />
                 </div>
@@ -259,15 +300,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <span>New Citizen Registration</span>
                 </button>
 
-                {/* Prominent Admin Login Link Button */}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('admin-login')}
-                  className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer group"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#E5A100] group-hover:rotate-12 transition-transform" />
-                  <span>Admin Portal Login</span>
-                </button>
+
               </div>
             </form>
           )}
@@ -309,6 +342,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
         logoUrl={logoUrl}
+        onRegisterSuccess={(regUser) => {
+          setLastRegisteredUser(regUser);
+          if (onLoginSuccess) {
+            onLoginSuccess(regUser.email || regUser.mobile, regUser);
+          }
+        }}
       />
     </div>
   );
