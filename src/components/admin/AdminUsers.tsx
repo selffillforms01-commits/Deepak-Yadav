@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
@@ -29,12 +29,25 @@ import {
   Save,
   FileCheck,
   Send,
-  MessageSquare
+  MessageSquare,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Camera,
+  Fingerprint,
+  FileImage,
+  RefreshCw
 } from 'lucide-react';
 import { adminStore } from './adminStore';
 import { AdminUserRecord, UserStatus, DocumentCategory } from './AdminTypes';
 import { ALL_INDIAN_STATES, getDistrictsForState } from '../../data/indiaStatesDistricts';
 import { compressImageFile } from '../../utils/imageCompressor';
+import {
+  getUserProfileFromFirestore,
+  getUserDocumentsFromFirestore,
+  saveUserDocumentsToFirestore,
+  saveUserProfileToFirestore
+} from '../../lib/firestoreService';
 
 interface AdminUsersProps {
   darkMode: boolean;
@@ -58,6 +71,89 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
   const [docFileSize, setDocFileSize] = useState('');
   const [docUploadSuccess, setDocUploadSuccess] = useState(false);
 
+  // Firestore Sync & Full Media Preview Modal State
+  const [userFirestoreDocs, setUserFirestoreDocs] = useState<any[]>([]);
+  const [loadingUserData, setLoadingUserData] = useState(false);
+  const [previewMediaModal, setPreviewMediaModal] = useState<{ title: string; url: string } | null>(null);
+  const [previewZoom, setPreviewZoom] = useState(100);
+
+  // Fetch complete profile and documents from Firestore when a user is selected
+  useEffect(() => {
+    if (!selectedUser) {
+      setUserFirestoreDocs([]);
+      return;
+    }
+
+    let isMounted = true;
+    setLoadingUserData(true);
+
+    const fetchUserData = async () => {
+      const candidateKeys = [
+        selectedUser.email,
+        selectedUser.mobile,
+        selectedUser.sffUserId,
+        selectedUser.id,
+      ].filter(Boolean) as string[];
+
+      // 1. Fetch full profile from Firestore
+      for (const key of candidateKeys) {
+        try {
+          const profile = await getUserProfileFromFirestore(key);
+          if (profile && isMounted) {
+            setSelectedUser((prev) => {
+              if (!prev) return null;
+              return {
+                ...prev,
+                photoUrl: profile.photoUrl || prev.photoUrl,
+                signatureUrl: profile.signatureUrl || prev.signatureUrl,
+                thumbImpressionUrl: profile.thumbImpressionUrl || prev.thumbImpressionUrl,
+                aadhaarNumber: profile.aadhaarNumber || prev.aadhaarNumber,
+                panNumber: profile.panNumber || prev.panNumber,
+                district: profile.district || prev.district,
+                state: profile.state || prev.state,
+                qualification: profile.qualification || prev.qualification,
+                gender: profile.gender || prev.gender,
+                dob: profile.dob || prev.dob,
+                fatherName: profile.fatherName || prev.fatherName,
+                motherName: profile.motherName || prev.motherName,
+                fullAddress: profile.address || prev.fullAddress,
+                pincode: profile.pincode || prev.pincode,
+              };
+            });
+            break;
+          }
+        } catch (e) {
+          console.warn('Firestore profile fetch notice in admin:', e);
+        }
+      }
+
+      // 2. Fetch full documents list from Firestore user_documents collection
+      let fetchedDocs: any[] = [];
+      for (const key of candidateKeys) {
+        try {
+          const docs = await getUserDocumentsFromFirestore(key);
+          if (docs && docs.length > 0) {
+            fetchedDocs = docs;
+            break;
+          }
+        } catch (e) {
+          console.warn('Firestore documents fetch notice in admin:', e);
+        }
+      }
+
+      if (isMounted) {
+        setUserFirestoreDocs(fetchedDocs);
+        setLoadingUserData(false);
+      }
+    };
+
+    fetchUserData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedUser?.id, selectedUser?.email, selectedUser?.mobile]);
+
   // Send Personal Message State
   const [sendMessageUser, setSendMessageUser] = useState<AdminUserRecord | null>(null);
   const [msgTitle, setMsgTitle] = useState('');
@@ -69,7 +165,13 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
 
-  const users = adminStore.getUsers();
+  const [users, setUsers] = useState<AdminUserRecord[]>(() => adminStore.getUsers());
+
+  useEffect(() => {
+    const updateUsers = () => setUsers(adminStore.getUsers());
+    updateUsers();
+    return adminStore.subscribe(updateUsers);
+  }, []);
 
   // Filter & Search
   const filteredUsers = users.filter((u) => {
@@ -87,11 +189,19 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
   const handleToggleBlock = (user: AdminUserRecord) => {
     const newStatus: UserStatus = user.status === 'Blocked' ? 'Active' : 'Blocked';
     adminStore.updateUserStatus(user.id, newStatus);
+    setUsers(adminStore.getUsers());
   };
 
   const handleDelete = (userId: string) => {
     if (confirm('Are you sure you want to delete this user? This action cannot be undone.')) {
       adminStore.deleteUser(userId);
+      setUsers(adminStore.getUsers());
+      if (selectedUser?.id === userId) {
+        setSelectedUser(null);
+      }
+      if (editUser?.id === userId) {
+        setEditUser(null);
+      }
     }
   };
 
@@ -453,6 +563,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
             {/* TAB 1: VIEW PROFILE */}
             {profileModalTab === 'view' && (
               <div className="space-y-4 text-xs overflow-y-auto pr-1 flex-1">
+                {/* 1. Basic Information Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-800 space-y-1">
                     <span className="text-slate-400 font-bold block flex items-center gap-1">
@@ -523,6 +634,238 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
                     <span className="text-slate-400 font-bold block">Full Address</span>
                     <p className="font-bold text-slate-200">{selectedUser.fullAddress || 'At/PO - Khordha, Odisha'} {selectedUser.pincode ? `- ${selectedUser.pincode}` : ''}</p>
                   </div>
+                </div>
+
+                {/* 2. Photo, Signature & Thumb Impression Section */}
+                <div className="p-4 bg-slate-900/70 rounded-2xl border border-slate-800 space-y-3">
+                  <h4 className="font-black text-xs text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Shield className="w-4 h-4 text-amber-400" />
+                    <span>Citizen Verification Media (Photo, Signature & Thumb)</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {/* Passport Photo Card */}
+                    <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col items-center justify-between text-center space-y-2">
+                      <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                        <Camera className="w-3.5 h-3.5 text-blue-400" /> Passport Photo
+                      </span>
+                      <div className="w-24 h-28 rounded-lg border border-slate-700 bg-slate-900 flex items-center justify-center overflow-hidden shadow-inner relative group">
+                        {selectedUser.photoUrl ? (
+                          <>
+                            <img src={selectedUser.photoUrl} alt="Photo" className="w-full h-full object-cover" />
+                            <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Passport Photo`, url: selectedUser.photoUrl! })}
+                                className="p-1.5 bg-blue-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 shadow cursor-pointer"
+                              >
+                                <ZoomIn className="w-3 h-3" /> Zoom
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-center p-2 text-slate-500 text-[10px]">
+                            <Camera className="w-6 h-6 mx-auto mb-1 opacity-40" />
+                            <span>No Photo</span>
+                          </div>
+                        )}
+                      </div>
+                      {selectedUser.photoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Passport Photo`, url: selectedUser.photoUrl! })}
+                          className="px-2.5 py-1 text-[10px] font-bold text-blue-400 bg-blue-500/10 hover:bg-blue-500/20 rounded-lg cursor-pointer flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" /> View Photo
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Signature Card */}
+                    <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col items-center justify-between text-center space-y-2">
+                      <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                        <FileImage className="w-3.5 h-3.5 text-emerald-400" /> Applicant Signature
+                      </span>
+                      <div className="w-full h-28 rounded-lg border border-slate-700 bg-white/95 flex items-center justify-center overflow-hidden p-1 shadow-inner relative group">
+                        {selectedUser.signatureUrl ? (
+                          <>
+                            <img src={selectedUser.signatureUrl} alt="Signature" className="max-w-full max-h-full object-contain" />
+                            <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Digital Signature`, url: selectedUser.signatureUrl! })}
+                                className="p-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 shadow cursor-pointer"
+                              >
+                                <ZoomIn className="w-3 h-3" /> Zoom
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-center p-2 text-slate-400 text-[10px]">
+                            <FileImage className="w-6 h-6 mx-auto mb-1 opacity-40 text-slate-500" />
+                            <span>No Signature</span>
+                          </div>
+                        )}
+                      </div>
+                      {selectedUser.signatureUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Digital Signature`, url: selectedUser.signatureUrl! })}
+                          className="px-2.5 py-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-lg cursor-pointer flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" /> View Signature
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Thumb Impression Card */}
+                    <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col items-center justify-between text-center space-y-2">
+                      <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                        <Fingerprint className="w-3.5 h-3.5 text-purple-400" /> Thumb Impression
+                      </span>
+                      <div className="w-24 h-28 rounded-lg border border-slate-700 bg-white/95 flex items-center justify-center overflow-hidden p-1 shadow-inner relative group">
+                        {selectedUser.thumbImpressionUrl ? (
+                          <>
+                            <img src={selectedUser.thumbImpressionUrl} alt="Thumb" className="max-w-full max-h-full object-contain" />
+                            <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Thumb Impression`, url: selectedUser.thumbImpressionUrl! })}
+                                className="p-1.5 bg-purple-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 shadow cursor-pointer"
+                              >
+                                <ZoomIn className="w-3 h-3" /> Zoom
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-center p-2 text-slate-400 text-[10px]">
+                            <Fingerprint className="w-6 h-6 mx-auto mb-1 opacity-40 text-slate-500" />
+                            <span>No Thumb Record</span>
+                          </div>
+                        )}
+                      </div>
+                      {selectedUser.thumbImpressionUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - Thumb Impression`, url: selectedUser.thumbImpressionUrl! })}
+                          className="px-2.5 py-1 text-[10px] font-bold text-purple-400 bg-purple-500/10 hover:bg-purple-500/20 rounded-lg cursor-pointer flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" /> View Thumb
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Uploaded Documents & Digital Locker Vault */}
+                <div className="p-4 bg-slate-900/70 rounded-2xl border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-black text-xs text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <FileCheck className="w-4 h-4 text-emerald-400" />
+                      <span>Citizen Digital Locker & Attached Documents</span>
+                    </h4>
+                    {loadingUserData && (
+                      <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                        <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" /> Syncing Firestore...
+                      </span>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const storeDocs = adminStore.getDocuments().filter(
+                      d => d.userId === selectedUser.id || d.userEmail === selectedUser.email
+                    );
+
+                    // Combine storeDocs and userFirestoreDocs without duplicates
+                    const allDocMap = new Map<string, any>();
+                    storeDocs.forEach(d => allDocMap.set(d.id || d.fileName, {
+                      id: d.id,
+                      name: d.fileName,
+                      category: d.category,
+                      url: d.fileUrl,
+                      status: d.status,
+                      size: d.fileSize,
+                      date: d.uploadDate
+                    }));
+
+                    userFirestoreDocs.forEach(d => {
+                      const key = d.id || d.name || d.customFileUrl;
+                      if (!allDocMap.has(key)) {
+                        allDocMap.set(key, {
+                          id: d.id || key,
+                          name: d.name || d.title || 'Document',
+                          category: d.category || 'Certificates',
+                          url: d.customFileUrl || d.fileUrl || d.url,
+                          status: d.status || 'Verified',
+                          size: d.size || d.fileSize || '300 KB',
+                          date: d.issueDate || d.uploadDate || 'Digital Vault'
+                        });
+                      }
+                    });
+
+                    const combinedDocs = Array.from(allDocMap.values());
+
+                    if (combinedDocs.length === 0) {
+                      return (
+                        <div className="p-4 text-center border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
+                          <FileText className="w-6 h-6 text-slate-600 mx-auto mb-1" />
+                          <p className="text-slate-400 font-bold text-[11px]">No documents uploaded in Digital Locker for this user.</p>
+                          <p className="text-slate-500 text-[10px] mt-0.5">Switch to "Upload & Manage Documents" tab above to attach Aadhaar, PAN, or Educational Marksheets.</p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {combinedDocs.map((docItem, idx) => (
+                          <div key={docItem.id || idx} className="p-3 bg-slate-950/90 rounded-xl border border-slate-800 flex items-center justify-between gap-2 hover:border-slate-700 transition-all">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold shrink-0 border border-emerald-500/20">
+                                {docItem.url && (docItem.url.startsWith('data:image') || docItem.url.includes('photo') || docItem.url.includes('jpg') || docItem.url.includes('png')) ? (
+                                  <img src={docItem.url} alt="Thumbnail" className="w-full h-full object-cover rounded-lg" />
+                                ) : (
+                                  <FileText className="w-4 h-4" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-extrabold text-slate-100 text-xs truncate max-w-[140px] sm:max-w-[160px]">{docItem.name}</p>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                    {docItem.category}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500">{docItem.size}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {docItem.url && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewMediaModal({ title: `${selectedUser.name} - ${docItem.name}`, url: docItem.url })}
+                                  className="p-1.5 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 rounded-lg text-[10px] font-bold cursor-pointer"
+                                  title="View Document"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {docItem.url && (
+                                <a
+                                  href={docItem.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="p-1.5 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 rounded-lg text-[10px] font-bold cursor-pointer"
+                                  title="Download Document"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -828,29 +1171,95 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
                       <span className="font-bold text-slate-200 truncate max-w-xs">Selected: {docFileName} ({docFileSize})</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          adminStore.addDocument({
-                            id: `DOC-${Date.now()}`,
+                        onClick={async () => {
+                          const newDocId = `DOC-${Date.now()}`;
+                          const uploadedFileUrl = docFileDataUrl || 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?w=600&auto=format&fit=crop&q=80';
+                          const today = new Date().toISOString().split('T')[0];
+
+                          const newDocRecord = {
+                            id: newDocId,
                             userId: selectedUser.id,
                             userName: selectedUser.name,
                             userEmail: selectedUser.email,
                             category: docCategory,
                             fileName: docFileName,
-                            fileUrl: docFileDataUrl || 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?w=600&auto=format&fit=crop&q=80',
+                            fileUrl: uploadedFileUrl,
                             fileSize: docFileSize || '250 KB',
-                            uploadDate: new Date().toISOString().split('T')[0],
-                            status: 'Verified',
-                          });
+                            uploadDate: today,
+                            status: 'Verified' as const,
+                          };
+
+                          // 1. Add to Admin Local Store
+                          adminStore.addDocument(newDocRecord);
+
+                          // 2. Check if uploading Photo, Signature, or Thumb
+                          let updatedUser = { ...selectedUser };
+                          let profileUpdated = false;
+
+                          if (docCategory === 'Passport Photo') {
+                            updatedUser.photoUrl = uploadedFileUrl;
+                            profileUpdated = true;
+                          } else if (docCategory === 'Signature') {
+                            updatedUser.signatureUrl = uploadedFileUrl;
+                            profileUpdated = true;
+                          } else if (docCategory === 'Thumb Impression') {
+                            updatedUser.thumbImpressionUrl = uploadedFileUrl;
+                            profileUpdated = true;
+                          }
+
+                          if (profileUpdated) {
+                            adminStore.saveUser(updatedUser);
+                            setSelectedUser(updatedUser);
+
+                            // Save to Firestore User Profile
+                            const userKey = selectedUser.email || selectedUser.mobile || selectedUser.id;
+                            if (userKey) {
+                              try {
+                                await saveUserProfileToFirestore(userKey, {
+                                  fullName: updatedUser.name,
+                                  photoUrl: updatedUser.photoUrl,
+                                  signatureUrl: updatedUser.signatureUrl,
+                                  thumbImpressionUrl: updatedUser.thumbImpressionUrl,
+                                });
+                              } catch (e) {
+                                console.warn('Firestore profile save notice:', e);
+                              }
+                            }
+                          }
+
+                          // 3. Save to Firestore user_documents collection
+                          const userKey = selectedUser.email || selectedUser.mobile || selectedUser.id;
+                          if (userKey) {
+                            const newFirestoreDoc = {
+                              id: newDocId,
+                              name: docFileName,
+                              category: docCategory,
+                              customFileUrl: uploadedFileUrl,
+                              size: docFileSize || '250 KB',
+                              issueDate: today,
+                              status: 'Verified',
+                            };
+
+                            const updatedFirestoreDocsList = [...userFirestoreDocs, newFirestoreDoc];
+                            setUserFirestoreDocs(updatedFirestoreDocsList);
+
+                            try {
+                              await saveUserDocumentsToFirestore(userKey, updatedFirestoreDocsList);
+                            } catch (e) {
+                              console.warn('Firestore documents save notice:', e);
+                            }
+                          }
+
                           setDocUploadSuccess(true);
                           setDocFileName('');
                           setDocFileDataUrl('');
                           setDocFileSize('');
-                          setTimeout(() => setDocUploadSuccess(false), 2000);
+                          setTimeout(() => setDocUploadSuccess(false), 2500);
                         }}
                         className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span>Confirm & Upload</span>
+                        <span>Confirm & Sync to Firestore</span>
                       </button>
                     </div>
                   )}
@@ -903,7 +1312,18 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
                               <Download className="w-3.5 h-3.5" />
                             </a>
                             <button
-                              onClick={() => adminStore.deleteDocument(doc.id)}
+                              onClick={() => {
+                                if (confirm('Are you sure you want to delete this user document?')) {
+                                  adminStore.deleteDocument(doc.id);
+                                  if (selectedUser) {
+                                    const updatedDocs = (selectedUser.documents || []).filter((d) => d.id !== doc.id);
+                                    const updatedUser = { ...selectedUser, documents: updatedDocs };
+                                    adminStore.saveUser(updatedUser);
+                                    setSelectedUser(updatedUser);
+                                  }
+                                  setUsers(adminStore.getUsers());
+                                }
+                              }}
                               className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
                               title="Delete Document"
                             >
@@ -1401,6 +1821,96 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ darkMode, onImpersonateU
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* High Resolution Document & Media Zoom Preview Modal */}
+      {previewMediaModal && (
+        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center p-2 sm:p-6 bg-slate-950/90 backdrop-blur-md">
+          <div className="w-full max-w-4xl h-[90vh] bg-[#0B132B] border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            {/* Modal Header Bar */}
+            <div className="p-4 bg-[#1C2541] border-b border-slate-800 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Maximize2 className="w-4 h-4 text-emerald-400" />
+                <h3 className="font-extrabold text-sm text-slate-100 truncate max-w-xs sm:max-w-md">
+                  {previewMediaModal.title}
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex items-center bg-slate-900 rounded-xl p-1 border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((prev) => Math.max(50, prev - 25))}
+                    className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                    title="Zoom Out"
+                  >
+                    <ZoomOut className="w-4 h-4" />
+                  </button>
+                  <span className="px-2 text-xs font-mono font-bold text-emerald-400">{previewZoom}%</span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((prev) => Math.min(300, prev + 25))}
+                    className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                    title="Zoom In"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom(100)}
+                    className="px-2 py-1 text-[10px] font-bold text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                <a
+                  href={previewMediaModal.url}
+                  download
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-xs rounded-xl flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewMediaModal(null);
+                    setPreviewZoom(100);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 rounded-xl cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Image Display Canvas */}
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-slate-950/60 relative">
+              {previewMediaModal.url.endsWith('.pdf') ? (
+                <iframe
+                  src={previewMediaModal.url}
+                  title="PDF Document"
+                  className="w-full h-full rounded-xl border border-slate-800"
+                />
+              ) : (
+                <div
+                  className="transition-transform duration-200 ease-out max-w-full max-h-full flex items-center justify-center"
+                  style={{ transform: `scale(${previewZoom / 100})`, transformOrigin: 'center center' }}
+                >
+                  <img
+                    src={previewMediaModal.url}
+                    alt="Document Preview"
+                    className="max-w-full max-h-[75vh] object-contain rounded-lg shadow-2xl border border-slate-800 bg-white"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -80,10 +80,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ user }) =>
   };
 
   const markAllAsRead = () => {
-    const allIds = [
-      ...userNotifications.map((n) => n.id),
-      ...userFormUpdates.map((f) => `FORM-${f.id}`)
-    ];
+    const allIds = userNotifications.map((n) => n.id);
     setReadIds(allIds);
     try {
       localStorage.setItem('sff_user_read_notifications', JSON.stringify(allIds));
@@ -169,52 +166,27 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ user }) =>
     return false;
   };
 
-  // Filter notifications for this user
+  // Filter notifications for this user (sent by Admin)
   const userNotifications = notifications.filter(isNotificationForUser);
 
-  // Filter forms submitted by this user
-  const userFormUpdates = formRequests.filter((f) => {
-    if (!user) return true;
-    const uEmail = (user.email || '').toLowerCase().trim();
-    const uMobile = (user.mobile || '').toLowerCase().trim();
-    const uId = (user.sffUserId || user.userId || '').toLowerCase().trim();
-
-    return (
-      (!!uEmail && f.applicantEmail.toLowerCase().includes(uEmail)) ||
-      (!!uMobile && f.applicantMobile.toLowerCase().includes(uMobile)) ||
-      (!!uId && f.applicantId.toLowerCase().includes(uId))
-    );
-  });
-
-  // Combine items for rendering
-  const items = [
-    ...userNotifications.map((n) => ({
-      id: n.id,
-      type: n.notificationType === 'Personal Message' ? ('personal' as const) : ('job' as const),
-      title: n.title,
-      message: n.message,
-      date: n.sentDate,
-      priority: n.priority,
-      attachmentName: n.attachmentName,
-      attachmentUrl: n.attachmentUrl,
-      targetValue: n.targetValue,
-      original: n,
-    })),
-    ...userFormUpdates.map((f) => ({
-      id: `FORM-${f.id}`,
-      type: 'form' as const,
-      title: `Form Status Update: ${f.serviceTitle}`,
-      message: `Your form submission #${f.formNumber} status has been updated to "${f.status}". ${
-        f.remarks ? `Admin Remarks: ${f.remarks}` : ''
-      }`,
-      date: f.reviewedAt || f.submissionDate,
-      priority: f.status === 'Approved' ? 'High' : ('Medium' as const),
-      status: f.status,
-      formNumber: f.formNumber,
-      serviceTitle: f.serviceTitle,
-      original: f,
-    })),
-  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // Combine Admin-sent notification items for rendering
+  const items = userNotifications.map((n) => ({
+    id: n.id,
+    type:
+      n.notificationType === 'Personal Message'
+        ? ('personal' as const)
+        : n.notificationType === 'Application Status'
+        ? ('form' as const)
+        : ('job' as const),
+    title: n.title,
+    message: n.message,
+    date: n.sentDate,
+    priority: n.priority,
+    attachmentName: n.attachmentName,
+    attachmentUrl: n.attachmentUrl,
+    targetValue: n.targetValue,
+    original: n,
+  })).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   // Filter out dismissed items
   const visibleItems = items.filter((item) => !dismissedIds.includes(item.id));

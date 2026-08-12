@@ -149,6 +149,7 @@ export const AdminMaintenance: React.FC<AdminMaintenanceProps> = ({ darkMode }) 
     if (confirm(`Are you sure you want to delete ${selectedTaskIds.length} selected task(s)?`)) {
       adminStore.bulkDeleteMaintenanceTasks(selectedTaskIds);
       setSelectedTaskIds([]);
+      loadData();
       alert(`Deleted ${selectedTaskIds.length} task(s) successfully!`);
     }
   };
@@ -607,6 +608,7 @@ export const AdminMaintenance: React.FC<AdminMaintenanceProps> = ({ darkMode }) 
                             onClick={() => {
                               if (confirm(`Delete maintenance task ${t.taskNumber}?`)) {
                                 adminStore.deleteMaintenanceTask(t.id);
+                                loadData();
                               }
                             }}
                             title="Delete Task"
@@ -1072,6 +1074,7 @@ export const AdminMaintenance: React.FC<AdminMaintenanceProps> = ({ darkMode }) 
                         onClick={() => {
                           if (confirm(`Remove maintenance staff member ${staff.name}?`)) {
                             adminStore.deleteMaintenanceStaff(staff.id);
+                            loadData();
                           }
                         }}
                         title="Delete Staff"

@@ -14,7 +14,8 @@ import {
   getUserProfileFromFirestore,
   saveUserProfileToFirestore,
   subscribeToUserProfile,
-  logoutFirebaseUser
+  logoutFirebaseUser,
+  getUserDocumentsFromFirestore
 } from './lib/firestoreService';
 import { adminStore } from './components/admin/adminStore';
 import { SplashScreen } from './components/SplashScreen';
@@ -147,11 +148,61 @@ export default function App() {
   };
 
   const handleImpersonateUser = async (uRecord: AdminUserRecord) => {
-    const key = uRecord.id || uRecord.email || uRecord.mobile;
-    let profile = (await getUserProfileFromFirestore(key)) || (uRecord.email ? await getUserProfileFromFirestore(uRecord.email) : null);
+    // Look up profile in Firestore using all possible candidate keys
+    const keysToTry = [
+      uRecord.email,
+      uRecord.mobile,
+      uRecord.sffUserId,
+      uRecord.id,
+    ].filter(Boolean) as string[];
+
+    let profile: UserProfile | null = null;
+    for (const key of keysToTry) {
+      profile = await getUserProfileFromFirestore(key);
+      if (profile) break;
+    }
+
     if (!profile) {
       profile = mapAdminUserToUserProfile(uRecord);
     }
+
+    // Merge media URLs if present on uRecord but missing on profile
+    if (!profile.photoUrl && uRecord.photoUrl) profile.photoUrl = uRecord.photoUrl;
+    if (!profile.signatureUrl && uRecord.signatureUrl) profile.signatureUrl = uRecord.signatureUrl;
+    if (!profile.thumbImpressionUrl && uRecord.thumbImpressionUrl) profile.thumbImpressionUrl = uRecord.thumbImpressionUrl;
+
+    // Load user documents from Firestore
+    const docKeysToTry = [
+      profile.email,
+      profile.mobile,
+      profile.sffUserId,
+      profile.uid,
+      uRecord.id,
+    ].filter(Boolean) as string[];
+
+    let userDocs: any[] = [];
+    for (const dKey of docKeysToTry) {
+      const fetched = await getUserDocumentsFromFirestore(dKey);
+      if (fetched && fetched.length > 0) {
+        userDocs = fetched;
+        break;
+      }
+    }
+
+    // Cache in localStorage so components like DocumentsPage and ProfilePage display everything immediately
+    const primaryKey = profile.email || profile.mobile || profile.sffUserId || uRecord.id;
+    const safeKey = primaryKey.replace(/[^a-zA-Z0-9_.-]/g, '_').toLowerCase();
+    try {
+      localStorage.setItem(`sff_user_profile_${safeKey}`, JSON.stringify(profile));
+      localStorage.setItem('sff_current_user_profile', JSON.stringify(profile));
+      if (userDocs.length > 0) {
+        localStorage.setItem(`sff_user_documents_${safeKey}`, JSON.stringify(userDocs));
+        localStorage.setItem('sff_user_documents', JSON.stringify(userDocs));
+      }
+    } catch (e) {
+      console.warn('LocalStorage impersonation cache warning:', e);
+    }
+
     setUser(profile);
     setIsImpersonating(true);
     setIsLoggedIn(true);

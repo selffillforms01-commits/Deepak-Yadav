@@ -16,6 +16,8 @@ export interface AdminUserRecord {
   id: string;
   sffUserId?: string;
   photoUrl?: string;
+  signatureUrl?: string;
+  thumbImpressionUrl?: string;
   name: string;
   email: string;
   mobile: string;
@@ -35,6 +37,7 @@ export interface AdminUserRecord {
   motherName?: string;
   fullAddress?: string;
   pincode?: string;
+  documents?: any[];
 }
 
 export type DocumentCategory =
@@ -103,7 +106,7 @@ export interface AdminNotificationRecord {
   id: string;
   title: string;
   message: string;
-  notificationType?: 'Job Alert' | 'Personal Message';
+  notificationType?: 'Job Alert' | 'Personal Message' | 'Application Status';
   targetAudience: 'All Users' | 'Selected Users' | 'Admins Only';
   targetMode?: NotificationTargetMode;
   targetValue?: string; // User ID, Stream, Qualification, or District Name
@@ -142,7 +145,6 @@ export interface AdminSystemSettings {
   smtpPort: string;
   smtpEmail: string;
   emailNotificationsEnabled: boolean;
-  smsNotificationsEnabled: boolean;
   twoFactorAuthRequired: boolean;
   maintenanceMode: boolean;
   autoBackupInterval: 'Daily' | 'Weekly' | 'Monthly' | 'Disabled';
@@ -157,6 +159,10 @@ export interface AdminSystemSettings {
   razorpayKeyId?: string;
   razorpayKeySecret?: string;
   razorpayWebhookSecret?: string;
+  // Gemini AI & Resend API Keys (Managed directly from Admin Panel -> Settings -> My Keys)
+  geminiApiKey?: string;
+  resendApiKey?: string;
+  resendFromEmail?: string;
 }
 
 export interface AdminActivityLog {

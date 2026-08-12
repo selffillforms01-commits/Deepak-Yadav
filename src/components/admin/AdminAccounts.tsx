@@ -32,6 +32,8 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
   const [typeFilter, setTypeFilter] = useState<'All' | 'Credit' | 'Debit'>('All');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   // Form State for Adding Transaction
   const [newTxn, setNewTxn] = useState<Partial<TransactionRecord>>({
@@ -143,6 +145,56 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
   const handleDelete = (id: string) => {
     if (confirm('Are you sure you want to delete this transaction record?')) {
       adminStore.deleteTransaction(id);
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
+      setNoticeMsg('Transaction record deleted successfully!');
+      setTimeout(() => setNoticeMsg(null), 3500);
+      loadData();
+    }
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.length === filteredTxns.length && filteredTxns.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filteredTxns.map((t) => t.id));
+    }
+  };
+
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0) return;
+    if (confirm(`Are you sure you want to delete ${selectedIds.length} selected transaction(s)?`)) {
+      adminStore.bulkDeleteTransactions(selectedIds);
+      const count = selectedIds.length;
+      setSelectedIds([]);
+      setNoticeMsg(`Deleted ${count} selected transaction record(s) successfully!`);
+      setTimeout(() => setNoticeMsg(null), 3500);
+      loadData();
+    }
+  };
+
+  const handleClearAll = () => {
+    if (confirm('Are you sure you want to clear ALL credit & debit transactions from passbook ledger?')) {
+      adminStore.clearAllTransactions();
+      setSelectedIds([]);
+      setNoticeMsg('All ledger transactions deleted successfully!');
+      setTimeout(() => setNoticeMsg(null), 3500);
+      loadData();
+    }
+  };
+
+  const handleDeleteByType = (type: 'Credit' | 'Debit') => {
+    if (confirm(`Are you sure you want to delete ALL ${type} entries from the ledger?`)) {
+      adminStore.deleteTransactionsByType(type);
+      setSelectedIds([]);
+      setNoticeMsg(`All ${type} entries deleted successfully!`);
+      setTimeout(() => setNoticeMsg(null), 3500);
+      loadData();
     }
   };
 
@@ -256,6 +308,19 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
           </div>
         </div>
       </div>
+
+      {/* Notice Toast */}
+      {noticeMsg && (
+        <div className="p-3.5 bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold rounded-xl flex items-center justify-between shadow-lg animate-fade-in">
+          <div className="flex items-center gap-2">
+            <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{noticeMsg}</span>
+          </div>
+          <button onClick={() => setNoticeMsg(null)} className="text-rose-400 hover:text-white cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Financial Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -432,16 +497,59 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
       <div className={`rounded-2xl border overflow-hidden ${
         darkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
       }`}>
-        <div className="p-4 border-b border-slate-800/80 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
             <h3 className="text-sm font-black text-slate-200">
               Passbook Ledger Records ({filteredTxns.length})
             </h3>
           </div>
-          <span className="text-xs font-bold text-slate-400">
-            Realtime Financial Accounts Sync
-          </span>
+
+          {/* Quick Delete Actions Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedIds.length > 0 && (
+              <button
+                onClick={handleBulkDelete}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md transition-all flex items-center gap-1.5 cursor-pointer animate-pulse"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedIds.length})</span>
+              </button>
+            )}
+
+            {filteredTxns.some((t) => t.type === 'Credit') && (
+              <button
+                onClick={() => handleDeleteByType('Credit')}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                title="Delete all Credit entries"
+              >
+                <Trash2 className="w-3 h-3 text-emerald-400" />
+                <span>Delete Credits</span>
+              </button>
+            )}
+
+            {filteredTxns.some((t) => t.type === 'Debit') && (
+              <button
+                onClick={() => handleDeleteByType('Debit')}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                title="Delete all Debit entries"
+              >
+                <Trash2 className="w-3 h-3 text-rose-400" />
+                <span>Delete Debits</span>
+              </button>
+            )}
+
+            {transactions.length > 0 && (
+              <button
+                onClick={handleClearAll}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                title="Clear all ledger transactions"
+              >
+                <Trash2 className="w-3 h-3 text-amber-400" />
+                <span>Clear Ledger</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {filteredTxns.length === 0 ? (
@@ -457,7 +565,15 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
                 <tr className={`border-b text-[11px] font-extrabold uppercase tracking-wider ${
                   darkMode ? 'border-slate-800 bg-slate-800/40 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'
                 }`}>
-                  <th className="p-3.5 pl-5">Date & Time</th>
+                  <th className="p-3.5 pl-4 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.length === filteredTxns.length && filteredTxns.length > 0}
+                      onChange={handleToggleSelectAll}
+                      className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer w-4 h-4"
+                    />
+                  </th>
+                  <th className="p-3.5">Date & Time</th>
                   <th className="p-3.5">Type</th>
                   <th className="p-3.5">Category & Description</th>
                   <th className="p-3.5">User / Applicant</th>
@@ -469,13 +585,28 @@ export const AdminAccounts: React.FC<AdminAccountsProps> = ({ darkMode }) => {
               <tbody className="divide-y divide-slate-800/50 text-xs font-medium">
                 {filteredTxns.map((t) => {
                   const isCredit = t.type === 'Credit';
+                  const isSelected = selectedIds.includes(t.id);
                   return (
                     <tr
                       key={t.id}
-                      className={`transition-colors hover:${darkMode ? 'bg-slate-800/30' : 'bg-slate-50'}`}
+                      className={`transition-colors ${
+                        isSelected
+                          ? darkMode ? 'bg-blue-950/40' : 'bg-blue-50/80'
+                          : `hover:${darkMode ? 'bg-slate-800/30' : 'bg-slate-50'}`
+                      }`}
                     >
+                      {/* Select Checkbox */}
+                      <td className="p-3.5 pl-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleSelect(t.id)}
+                          className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer w-4 h-4"
+                        />
+                      </td>
+
                       {/* Date & Time */}
-                      <td className="p-3.5 pl-5 whitespace-nowrap">
+                      <td className="p-3.5 whitespace-nowrap">
                         <div className="font-bold text-slate-200">
                           {new Date(t.date).toLocaleDateString('en-IN', {
                             day: '2-digit',

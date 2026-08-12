@@ -47,6 +47,17 @@ import { ALL_INDIAN_STATES, getDistrictsForState } from '../../data/indiaStatesD
 import { compressImageFile } from '../../utils/imageCompressor';
 import { SmartImage } from '../common/SmartImage';
 
+const calcAutoPercentage = (totalStr?: string, securedStr?: string): string => {
+  if (!totalStr || !securedStr) return '';
+  const total = parseFloat(totalStr.toString().trim());
+  const secured = parseFloat(securedStr.toString().trim());
+  if (isNaN(total) || isNaN(secured) || total <= 0) return '';
+  const pct = (secured / total) * 100;
+  if (pct < 0 || pct > 100) return '';
+  const formatted = Number.isInteger(pct) ? pct.toString() : pct.toFixed(2).replace(/\.?0+$/, '');
+  return `${formatted}%`;
+};
+
 const getSelectedEducationDetails = (p: UserProfile) => {
   const qual = (p.qualification || '10th').toLowerCase();
 
@@ -328,6 +339,125 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
   // Toast notification state
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'info' } | null>(null);
 
+  // IFSC Auto Lookup State
+  const [ifscLoading, setIfscLoading] = useState(false);
+  const [ifscStatus, setIfscStatus] = useState<{ success: boolean; message: string } | null>(null);
+
+  // Fallback Bank Map for major Indian Banks
+  const BANK_CODE_MAP: Record<string, string> = {
+    SBIN: 'State Bank of India',
+    HDFC: 'HDFC Bank',
+    ICIC: 'ICICI Bank',
+    PUNB: 'Punjab National Bank',
+    CNRB: 'Canara Bank',
+    BARB: 'Bank of Baroda',
+    BKID: 'Bank of India',
+    UBIN: 'Union Bank of India',
+    MAHB: 'Bank of Maharashtra',
+    IDIB: 'Indian Bank',
+    IOBA: 'Indian Overseas Bank',
+    UTIB: 'Axis Bank',
+    KKBK: 'Kotak Mahindra Bank',
+    YESB: 'Yes Bank',
+    INDB: 'IndusInd Bank',
+    PSIB: 'Punjab & Sind Bank',
+    UCOB: 'UCO Bank',
+    BDBL: 'Bandhan Bank',
+    AUBL: 'AU Small Finance Bank',
+    IPPB: 'India Post Payments Bank',
+    FINO: 'Fino Payments Bank',
+    PYTM: 'Paytm Payments Bank',
+    AIRP: 'Airtel Payments Bank',
+    IDFB: 'IDFC FIRST Bank',
+    JAKA: 'Jammu & Kashmir Bank',
+    KARB: 'Karnataka Bank',
+    KVBL: 'Karur Vysya Bank',
+    SIBL: 'South Indian Bank',
+    TMBL: 'Tamilnad Mercantile Bank',
+    DCBL: 'DCB Bank',
+    FEDB: 'Federal Bank',
+    ESFB: 'Equitas Small Finance Bank',
+    UJVN: 'Ujjivan Small Finance Bank',
+  };
+
+  const handleIfscLookup = async (ifscCode: string) => {
+    const cleanIfsc = ifscCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleanIfsc.length !== 11) {
+      setIfscStatus(null);
+      return;
+    }
+
+    setIfscLoading(true);
+    setIfscStatus({ success: true, message: '🔍 Fetching Bank & Branch details...' });
+
+    try {
+      const res = await fetch(`https://ifsc.razorpay.com/${cleanIfsc}`);
+      if (res.ok) {
+        const data = await res.json();
+        const bankName = data.BANK || BANK_CODE_MAP[cleanIfsc.substring(0, 4)] || '';
+        const rawBranch = data.BRANCH || '';
+        const cityOrDistrict = data.DISTRICT || data.CITY || data.CENTRE || '';
+        const branchName = rawBranch
+          ? `${rawBranch}${cityOrDistrict ? ` (${cityOrDistrict})` : ''}`
+          : '';
+
+        setEditBuffer((prev) => ({
+          ...prev,
+          bankIfsc: cleanIfsc,
+          bankName: bankName || prev.bankName || '',
+          bankBranch: branchName || prev.bankBranch || '',
+        }));
+
+        setIfscStatus({
+          success: true,
+          message: `✓ Auto-filled: ${bankName}${branchName ? ` - ${branchName}` : ''}`,
+        });
+      } else {
+        // Fallback to local map
+        const prefix = cleanIfsc.substring(0, 4);
+        const fallbackBank = BANK_CODE_MAP[prefix];
+        if (fallbackBank) {
+          setEditBuffer((prev) => ({
+            ...prev,
+            bankIfsc: cleanIfsc,
+            bankName: fallbackBank || prev.bankName || '',
+          }));
+          setIfscStatus({
+            success: true,
+            message: `✓ Auto-filled Bank: ${fallbackBank} (Enter Branch manually)`,
+          });
+        } else {
+          setIfscStatus({
+            success: false,
+            message: '⚠️ Invalid IFSC or details not found. Please enter Bank & Branch manually.',
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('IFSC lookup error:', err);
+      const prefix = cleanIfsc.substring(0, 4);
+      const fallbackBank = BANK_CODE_MAP[prefix];
+      if (fallbackBank) {
+        setEditBuffer((prev) => ({
+          ...prev,
+          bankIfsc: cleanIfsc,
+          bankName: fallbackBank || prev.bankName || '',
+        }));
+        setIfscStatus({
+          success: true,
+          message: `✓ Auto-filled Bank: ${fallbackBank}`,
+        });
+      } else {
+        setIfscStatus({
+          success: false,
+          message: '⚠️ Network issue. Please enter Bank Name & Branch manually.',
+        });
+      }
+    } finally {
+      setIfscLoading(false);
+    }
+  };
+
   // Top Card 3-dot dropdown menu
   const [showTopMenu, setShowTopMenu] = useState(false);
 
@@ -426,7 +556,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
     triggerToast(`Compressing & processing ${fieldLabel}...`, 'info');
 
     try {
-      const { compressedFile, dataUrl } = await compressImageFile(file, 800, 0.75);
+      const { compressedFile, dataUrl } = await compressImageFile(file, 1600, 0.90);
       const userId = profileData.email || profileData.mobile || 'citizen_user';
 
       let finalUrl = dataUrl;
@@ -861,9 +991,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                 <InputField label="MOBILE NUMBER" value={editBuffer.mobile || ''} onChange={(val) => setEditBuffer({ ...editBuffer, mobile: val })} />
                 <InputField label="EMAIL ADDRESS" value={editBuffer.email || ''} onChange={(val) => setEditBuffer({ ...editBuffer, email: val })} />
                 <InputField label="FATHER'S NAME" value={editBuffer.fatherName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, fatherName: val })} />
-                <InputField label="FATHER'S OCCUPATION" value={editBuffer.fatherOccupation || ''} onChange={(val) => setEditBuffer({ ...editBuffer, fatherOccupation: val })} />
+                <SelectField
+                  label="FATHER'S OCCUPATION"
+                  options={['Farmer / Agriculture', 'Government Employee', 'Private Employee', 'Business / Self-Employed', 'Professional (Doctor/Engineer/Lawyer)', 'Teacher / Academic', 'Homemaker / Housewife', 'Retired', 'Daily Wage / Labour', 'Defense / Police / Armed Forces', 'Unemployed', 'Other', 'Late']}
+                  value={editBuffer.fatherOccupation || ''}
+                  onChange={(val) => setEditBuffer({ ...editBuffer, fatherOccupation: val })}
+                />
                 <InputField label="MOTHER'S NAME" value={editBuffer.motherName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, motherName: val })} />
-                <InputField label="MOTHER'S OCCUPATION" value={editBuffer.motherOccupation || ''} onChange={(val) => setEditBuffer({ ...editBuffer, motherOccupation: val })} />
+                <SelectField
+                  label="MOTHER'S OCCUPATION"
+                  options={['Homemaker / Housewife', 'Farmer / Agriculture', 'Government Employee', 'Private Employee', 'Business / Self-Employed', 'Professional (Doctor/Engineer/Lawyer)', 'Teacher / Academic', 'Retired', 'Daily Wage / Labour', 'Defense / Police / Armed Forces', 'Unemployed', 'Other', 'Late']}
+                  value={editBuffer.motherOccupation || ''}
+                  onChange={(val) => setEditBuffer({ ...editBuffer, motherOccupation: val })}
+                />
                 <InputField label="DATE OF BIRTH" placeholder="DD/MM/YYYY" value={editBuffer.dob || ''} onChange={(val) => setEditBuffer({ ...editBuffer, dob: val })} />
                 <SelectField label="GENDER" options={['Male', 'Female', 'Other']} value={editBuffer.gender || ''} onChange={(val) => setEditBuffer({ ...editBuffer, gender: val })} />
                 <InputField label="ALTERNATE MOBILE" value={editBuffer.alternateMobile || ''} onChange={(val) => setEditBuffer({ ...editBuffer, alternateMobile: val })} />
@@ -874,9 +1014,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                 <SelectField label="BLOOD GROUP" options={['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']} value={editBuffer.bloodGroup || ''} onChange={(val) => setEditBuffer({ ...editBuffer, bloodGroup: val })} />
                 <SelectField label="DISABILITY STATUS" options={['No', 'Yes']} value={editBuffer.disabilityStatus || 'No'} onChange={(val) => setEditBuffer({ ...editBuffer, disabilityStatus: val })} />
                 <InputField label="AADHAAR NUMBER" value={editBuffer.aadhaarNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, aadhaarNumber: val })} />
-                <InputField label="PAN NUMBER (OPTIONAL)" placeholder="e.g. ABCDE1234F" value={editBuffer.panNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, panNumber: val })} />
-                <InputField label="DRIVING LICENCE NO. (OPTIONAL)" placeholder="e.g. OR-02-20230001234" value={editBuffer.drivingLicenceNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, drivingLicenceNumber: val })} />
-                <InputField label="PASSPORT NO. (OPTIONAL)" placeholder="e.g. Z1234567" value={editBuffer.passportNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, passportNumber: val })} />
               </div>
               <FormButtons onCancel={cancelEditing} />
             </form>
@@ -900,9 +1037,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
               <DisplayField label="BLOOD GROUP" value={profileData.bloodGroup} />
               <DisplayField label="DISABILITY STATUS" value={profileData.disabilityStatus || 'No'} />
               <DisplayField label="AADHAAR NUMBER" value={profileData.aadhaarNumber || profileData.aadhaarLast4} />
-              {profileData.panNumber && <DisplayField label="PAN NUMBER" value={profileData.panNumber} />}
-              {profileData.drivingLicenceNumber && <DisplayField label="DRIVING LICENCE NO." value={profileData.drivingLicenceNumber} />}
-              {profileData.passportNumber && <DisplayField label="PASSPORT NO." value={profileData.passportNumber} />}
             </div>
           )}
         </AccordionCard>
@@ -1185,17 +1319,34 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <span>10TH STANDARD MARKSHEET</span>
                           </div>
                           <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                            <InputField label="STUDENT NAME" value={editBuffer.tenthStudentName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthStudentName: val })} />
-                            <InputField label="FATHER'S NAME" value={editBuffer.tenthFatherName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthFatherName: val })} />
-                            <InputField label="MOTHER'S NAME" value={editBuffer.tenthMotherName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthMotherName: val })} />
-                            <InputField label="DATE OF BIRTH" placeholder="DD/MM/YYYY" value={editBuffer.tenthDob || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthDob: val })} />
                             <InputField label="ROLL NUMBER" value={editBuffer.tenthRollNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthRollNumber: val })} />
                             <InputField label="BOARD NAME" value={editBuffer.tenthBoardName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthBoardName: val })} />
                             <InputField label="SCHOOL NAME" value={editBuffer.tenthSchoolName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthSchoolName: val })} />
                             <InputField label="YEAR OF PASSING" value={editBuffer.tenthPassingYear || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthPassingYear: val })} />
-                            <InputField label="TOTAL MARKS" value={editBuffer.tenthTotalMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthTotalMarks: val })} />
-                            <InputField label="OBTAINED MARKS" value={editBuffer.tenthObtainedMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthObtainedMarks: val })} />
-                            <InputField label="SECURED MARKS" value={editBuffer.tenthSecuredMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthSecuredMarks: val })} />
+                            <InputField
+                              label="TOTAL MARKS"
+                              value={editBuffer.tenthTotalMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(val, editBuffer.tenthSecuredMarks);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  tenthTotalMarks: val,
+                                  tenthPercentage: autoPct || editBuffer.tenthPercentage || '',
+                                });
+                              }}
+                            />
+                            <InputField
+                              label="SECURED MARKS"
+                              value={editBuffer.tenthSecuredMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(editBuffer.tenthTotalMarks, val);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  tenthSecuredMarks: val,
+                                  tenthPercentage: autoPct || editBuffer.tenthPercentage || '',
+                                });
+                              }}
+                            />
                             <InputField label="PERCENTAGE (%)" value={editBuffer.tenthPercentage || ''} onChange={(val) => setEditBuffer({ ...editBuffer, tenthPercentage: val })} />
                           </div>
                         </div>
@@ -1228,9 +1379,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <InputField label="SCHOOL / COLLEGE NAME" value={editBuffer.twelfthSchoolCollegeName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthSchoolCollegeName: val })} />
                             <SelectField label="STREAM" options={['Arts', 'Science', 'Commerce', 'Vocational']} value={editBuffer.twelfthStream || 'Science'} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthStream: val })} />
                             <InputField label="YEAR OF PASSING" value={editBuffer.twelfthPassingYear || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthPassingYear: val })} />
-                            <InputField label="TOTAL MARKS" value={editBuffer.twelfthTotalMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthTotalMarks: val })} />
-                            <InputField label="OBTAINED MARKS" value={editBuffer.twelfthObtainedMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthObtainedMarks: val })} />
-                            <InputField label="SECURED MARKS" value={editBuffer.twelfthSecuredMarks || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthSecuredMarks: val })} />
+                            <InputField
+                              label="TOTAL MARKS"
+                              value={editBuffer.twelfthTotalMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(val, editBuffer.twelfthSecuredMarks);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  twelfthTotalMarks: val,
+                                  twelfthPercentage: autoPct || editBuffer.twelfthPercentage || '',
+                                });
+                              }}
+                            />
+                            <InputField
+                              label="SECURED MARKS"
+                              value={editBuffer.twelfthSecuredMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(editBuffer.twelfthTotalMarks, val);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  twelfthSecuredMarks: val,
+                                  twelfthPercentage: autoPct || editBuffer.twelfthPercentage || '',
+                                });
+                              }}
+                            />
                             <InputField label="PERCENTAGE (%)" value={editBuffer.twelfthPercentage || ''} onChange={(val) => setEditBuffer({ ...editBuffer, twelfthPercentage: val })} />
                           </div>
                         </div>
@@ -1260,6 +1432,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                           <InputField label="BOARD / UNIVERSITY" value={editBuffer.diplomaBoardUniversity || ''} onChange={(val) => setEditBuffer({ ...editBuffer, diplomaBoardUniversity: val })} />
                           <InputField label="ROLL NUMBER" value={editBuffer.diplomaRollNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, diplomaRollNumber: val })} />
                           <InputField label="YEAR OF PASSING" value={editBuffer.diplomaPassingYear || ''} onChange={(val) => setEditBuffer({ ...editBuffer, diplomaPassingYear: val })} />
+                          <InputField
+                            label="TOTAL MARKS"
+                            value={editBuffer.diplomaTotalMarks || ''}
+                            onChange={(val) => {
+                              const autoPct = calcAutoPercentage(val, editBuffer.diplomaSecuredMarks);
+                              setEditBuffer({
+                                ...editBuffer,
+                                diplomaTotalMarks: val,
+                                diplomaPercentage: autoPct || editBuffer.diplomaPercentage || '',
+                              });
+                            }}
+                          />
+                          <InputField
+                            label="SECURED MARKS"
+                            value={editBuffer.diplomaSecuredMarks || ''}
+                            onChange={(val) => {
+                              const autoPct = calcAutoPercentage(editBuffer.diplomaTotalMarks, val);
+                              setEditBuffer({
+                                ...editBuffer,
+                                diplomaSecuredMarks: val,
+                                diplomaPercentage: autoPct || editBuffer.diplomaPercentage || '',
+                              });
+                            }}
+                          />
                           <InputField label="PERCENTAGE (%)" value={editBuffer.diplomaPercentage || ''} onChange={(val) => setEditBuffer({ ...editBuffer, diplomaPercentage: val })} />
                           <InputField label="CERTIFICATE NUMBER" value={editBuffer.diplomaCertNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, diplomaCertNumber: val })} />
                         </div>
@@ -1281,6 +1477,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <InputField label="SEMESTER NUMBER" value={editBuffer.degreeSemesterNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreeSemesterNumber: val })} />
                             <InputField label="ROLL NUMBER" value={editBuffer.degreeRollNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreeRollNumber: val })} />
                             <InputField label="REGISTRATION NUMBER" value={editBuffer.degreeRegNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreeRegNumber: val })} />
+                            <InputField
+                              label="TOTAL MARKS"
+                              value={editBuffer.degreeTotalMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(val, editBuffer.degreeSecuredMarks);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  degreeTotalMarks: val,
+                                  degreeEquivalentPercentage: autoPct || editBuffer.degreeEquivalentPercentage || '',
+                                });
+                              }}
+                            />
+                            <InputField
+                              label="SECURED MARKS"
+                              value={editBuffer.degreeSecuredMarks || ''}
+                              onChange={(val) => {
+                                const autoPct = calcAutoPercentage(editBuffer.degreeTotalMarks, val);
+                                setEditBuffer({
+                                  ...editBuffer,
+                                  degreeSecuredMarks: val,
+                                  degreeEquivalentPercentage: autoPct || editBuffer.degreeEquivalentPercentage || '',
+                                });
+                              }}
+                            />
                             <InputField label="SGPA / CGPA OBTAINED" value={editBuffer.degreeSgpaCgpa || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreeSgpaCgpa: val })} />
                             <InputField label="EQUIVALENT PERCENTAGE (%)" value={editBuffer.degreeEquivalentPercentage || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreeEquivalentPercentage: val })} />
                             <InputField label="YEAR OF PASSING" value={editBuffer.degreePassingYear || ''} onChange={(val) => setEditBuffer({ ...editBuffer, degreePassingYear: val })} />
@@ -1312,6 +1532,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                           <InputField label="UNIVERSITY NAME" value={editBuffer.pgUniversityName || ''} onChange={(val) => setEditBuffer({ ...editBuffer, pgUniversityName: val })} />
                           <InputField label="ROLL NUMBER" value={editBuffer.pgRollNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, pgRollNumber: val })} />
                           <InputField label="YEAR OF PASSING" value={editBuffer.pgPassingYear || ''} onChange={(val) => setEditBuffer({ ...editBuffer, pgPassingYear: val })} />
+                          <InputField
+                            label="TOTAL MARKS"
+                            value={editBuffer.pgTotalMarks || ''}
+                            onChange={(val) => {
+                              const autoPct = calcAutoPercentage(val, editBuffer.pgSecuredMarks);
+                              setEditBuffer({
+                                ...editBuffer,
+                                pgTotalMarks: val,
+                                pgPercentage: autoPct || editBuffer.pgPercentage || '',
+                              });
+                            }}
+                          />
+                          <InputField
+                            label="SECURED MARKS"
+                            value={editBuffer.pgSecuredMarks || ''}
+                            onChange={(val) => {
+                              const autoPct = calcAutoPercentage(editBuffer.pgTotalMarks, val);
+                              setEditBuffer({
+                                ...editBuffer,
+                                pgSecuredMarks: val,
+                                pgPercentage: autoPct || editBuffer.pgPercentage || '',
+                              });
+                            }}
+                          />
                           <InputField label="PERCENTAGE / CGPA" value={editBuffer.pgPercentage || ''} onChange={(val) => setEditBuffer({ ...editBuffer, pgPercentage: val })} />
                           <InputField label="CERTIFICATE NUMBER" value={editBuffer.pgCertNumber || ''} onChange={(val) => setEditBuffer({ ...editBuffer, pgCertNumber: val })} />
                         </div>
@@ -1367,16 +1611,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <span className="font-bold text-slate-800 text-[11px] uppercase tracking-wide">10TH STANDARD MARKSHEET</span>
                           </div>
                           <div className="grid grid-cols-2 gap-y-3 gap-x-4">
-                            <DisplayField label="STUDENT NAME" value={profileData.tenthStudentName} />
-                            <DisplayField label="FATHER'S NAME" value={profileData.tenthFatherName} />
-                            <DisplayField label="MOTHER'S NAME" value={profileData.tenthMotherName} />
-                            <DisplayField label="DATE OF BIRTH" value={profileData.tenthDob} />
                             <DisplayField label="ROLL NUMBER" value={profileData.tenthRollNumber} />
                             <DisplayField label="BOARD NAME (E.G. BSE, CBSE)" value={profileData.tenthBoardName} />
                             <DisplayField label="SCHOOL NAME" value={profileData.tenthSchoolName} />
                             <DisplayField label="YEAR OF PASSING" value={profileData.tenthPassingYear} />
                             <DisplayField label="TOTAL MARKS" value={profileData.tenthTotalMarks} />
-                            <DisplayField label="OBTAINED MARKS" value={profileData.tenthObtainedMarks} />
                             <DisplayField label="SECURED MARKS" value={profileData.tenthSecuredMarks} />
                             <DisplayField label="PERCENTAGE (%)" value={profileData.tenthPercentage} />
                           </div>
@@ -1411,7 +1650,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <DisplayField label="STREAM" value={profileData.twelfthStream || 'Science'} />
                             <DisplayField label="YEAR OF PASSING" value={profileData.twelfthPassingYear} />
                             <DisplayField label="TOTAL MARKS" value={profileData.twelfthTotalMarks} />
-                            <DisplayField label="OBTAINED MARKS" value={profileData.twelfthObtainedMarks} />
                             <DisplayField label="SECURED MARKS" value={profileData.twelfthSecuredMarks} />
                             <DisplayField label="PERCENTAGE (%)" value={profileData.twelfthPercentage} />
                           </div>
@@ -1442,6 +1680,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                           <DisplayField label="BOARD / UNIVERSITY" value={profileData.diplomaBoardUniversity} />
                           <DisplayField label="ROLL NUMBER" value={profileData.diplomaRollNumber} />
                           <DisplayField label="YEAR OF PASSING" value={profileData.diplomaPassingYear} />
+                          {profileData.diplomaTotalMarks && <DisplayField label="TOTAL MARKS" value={profileData.diplomaTotalMarks} />}
+                          {profileData.diplomaSecuredMarks && <DisplayField label="SECURED MARKS" value={profileData.diplomaSecuredMarks} />}
                           <DisplayField label="PERCENTAGE (%)" value={profileData.diplomaPercentage} />
                           <DisplayField label="CERTIFICATE NUMBER" value={profileData.diplomaCertNumber} />
                         </div>
@@ -1463,6 +1703,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                             <DisplayField label="SEMESTER NUMBER" value={profileData.degreeSemesterNumber} />
                             <DisplayField label="ROLL NUMBER" value={profileData.degreeRollNumber} />
                             <DisplayField label="REGISTRATION NUMBER" value={profileData.degreeRegNumber} />
+                            {profileData.degreeTotalMarks && <DisplayField label="TOTAL MARKS" value={profileData.degreeTotalMarks} />}
+                            {profileData.degreeSecuredMarks && <DisplayField label="SECURED MARKS" value={profileData.degreeSecuredMarks} />}
                             <DisplayField label="SGPA / CGPA OBTAINED" value={profileData.degreeSgpaCgpa} />
                             <DisplayField label="EQUIVALENT PERCENTAGE (%)" value={profileData.degreeEquivalentPercentage} />
                             <DisplayField label="YEAR OF PASSING" value={profileData.degreePassingYear} />
@@ -1494,6 +1736,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
                           <DisplayField label="UNIVERSITY NAME" value={profileData.pgUniversityName} />
                           <DisplayField label="ROLL NUMBER" value={profileData.pgRollNumber} />
                           <DisplayField label="YEAR OF PASSING" value={profileData.pgPassingYear} />
+                          {profileData.pgTotalMarks && <DisplayField label="TOTAL MARKS" value={profileData.pgTotalMarks} />}
+                          {profileData.pgSecuredMarks && <DisplayField label="SECURED MARKS" value={profileData.pgSecuredMarks} />}
                           <DisplayField label="PERCENTAGE / CGPA" value={profileData.pgPercentage} />
                           <DisplayField label="CERTIFICATE NUMBER" value={profileData.pgCertNumber} />
                         </div>
@@ -1550,20 +1794,58 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, onLogout, onUpda
             <form onSubmit={(e) => saveSection('bank', e)} className="space-y-3 pt-2">
               <div className="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">
-                    IFSC CODE (11 ALPHANUMERIC CHARACTERS) *
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider flex items-center justify-between">
+                    <span>IFSC CODE (11 ALPHANUMERIC CHARACTERS) *</span>
+                    {ifscLoading && (
+                      <span className="text-[10px] font-bold text-blue-600 flex items-center gap-1 animate-pulse">
+                        <RefreshCw className="w-3 h-3 animate-spin" /> Fetching Branch...
+                      </span>
+                    )}
                   </label>
-                  <input
-                    type="text"
-                    maxLength={11}
-                    value={editBuffer.bankIfsc || ''}
-                    onChange={(e) => {
-                      const uppercaseIfsc = e.target.value.toUpperCase();
-                      setEditBuffer({ ...editBuffer, bankIfsc: uppercaseIfsc });
-                    }}
-                    placeholder="e.g. SBIN0001234"
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:border-[#0B3B8C]"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      maxLength={11}
+                      value={editBuffer.bankIfsc || ''}
+                      onChange={(e) => {
+                        const uppercaseIfsc = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        setEditBuffer((prev) => ({ ...prev, bankIfsc: uppercaseIfsc }));
+                        if (uppercaseIfsc.length === 11) {
+                          handleIfscLookup(uppercaseIfsc);
+                        } else {
+                          setIfscStatus(null);
+                        }
+                      }}
+                      placeholder="e.g. SBIN0001234"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-slate-800 uppercase focus:outline-none focus:ring-2 focus:ring-[#0B3B8C]/20 focus:border-[#0B3B8C] pr-20"
+                    />
+                    {editBuffer.bankIfsc && editBuffer.bankIfsc.length === 11 && !ifscLoading && (
+                      <button
+                        type="button"
+                        onClick={() => handleIfscLookup(editBuffer.bankIfsc!)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 bg-[#0B3B8C] hover:bg-blue-800 text-white font-bold text-[10px] rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Auto-Fill</span>
+                      </button>
+                    )}
+                  </div>
+                  {ifscStatus && (
+                    <div
+                      className={`text-[11px] font-bold mt-1.5 p-2 rounded-lg flex items-center gap-1.5 border ${
+                        ifscStatus.success
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {ifscStatus.success ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      )}
+                      <span>{ifscStatus.message}</span>
+                    </div>
+                  )}
                 </div>
                 <InputField
                   label="ACCOUNT HOLDER NAME *"

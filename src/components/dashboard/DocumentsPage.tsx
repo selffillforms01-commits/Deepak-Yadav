@@ -37,9 +37,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import {
   getUserDocumentsFromFirestore,
   saveUserDocumentsToFirestore,
-  uploadDocumentToStorage
+  uploadDocumentToStorage,
+  resolveFileUrl
 } from '../../lib/firestoreService';
 import { compressImageFile } from '../../utils/imageCompressor';
+import { SmartImage } from '../common/SmartImage';
 
 export interface DocumentItem {
   id: string;
@@ -310,6 +312,9 @@ export const getDynamicDocumentsList = (user?: UserProfile): DocumentItem[] => {
   }
 
   // 3. INCOME / CASTE / RESIDENCE / DISABILITY DOCUMENTS
+  const userCategory = (p.category || 'General').trim().toUpperCase();
+  const isReservedCaste = userCategory.includes('SC') || userCategory.includes('ST') || userCategory.includes('OBC') || userCategory.includes('SEBC');
+
   const incNo = findCertNo(['income']);
   const hasInc = Boolean(incNo);
 
@@ -342,7 +347,11 @@ export const getDynamicDocumentsList = (user?: UserProfile): DocumentItem[] => {
       documentNumber: incNo,
       issuingAuthority: 'Tahsildar / Revenue Department',
     },
-    {
+  ];
+
+  // Only ask for Caste Certificate if user category is SC, ST, OBC, or SEBC
+  if (isReservedCaste) {
+    incomeCasteDocs.push({
       id: 'doc-caste',
       name: 'Caste Certificate',
       category: 'income-caste',
@@ -353,20 +362,21 @@ export const getDynamicDocumentsList = (user?: UserProfile): DocumentItem[] => {
       fileType: 'pdf',
       documentNumber: casteNo,
       issuingAuthority: 'Sub-Collector / Revenue Officer',
-    },
-    {
-      id: 'doc-residence',
-      name: 'Residence Certificate',
-      category: 'income-caste',
-      iconType: 'residence',
-      status: hasRes ? 'Verified' : 'Not Uploaded',
-      uploadDate: hasRes ? 'Verified' : '-',
-      fileSize: hasRes ? 'Verified' : '-',
-      fileType: 'pdf',
-      documentNumber: resNo,
-      issuingAuthority: 'Revenue Inspector / Tehsildar',
-    },
-  ];
+    });
+  }
+
+  incomeCasteDocs.push({
+    id: 'doc-residence',
+    name: 'Residence Certificate',
+    category: 'income-caste',
+    iconType: 'residence',
+    status: hasRes ? 'Verified' : 'Not Uploaded',
+    uploadDate: hasRes ? 'Verified' : '-',
+    fileSize: hasRes ? 'Verified' : '-',
+    fileType: 'pdf',
+    documentNumber: resNo,
+    issuingAuthority: 'Revenue Inspector / Tehsildar',
+  });
 
   if (isDisabilityYes) {
     incomeCasteDocs.push({
@@ -403,9 +413,13 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
               user.disabilityStatus.includes('हाँ') ||
               user.disabilityStatus.includes('ହଁ'))
         );
+        const userCat = (user?.category || 'General').trim().toUpperCase();
+        const isReservedCaste = userCat.includes('SC') || userCat.includes('ST') || userCat.includes('OBC') || userCat.includes('SEBC');
+
         const filtered = parsed.filter(d => {
           if (d.id === 'doc-ews') return false;
           if (d.id === 'doc-disability' && !isDisabilityYes) return false;
+          if (d.id === 'doc-caste' && !isReservedCaste) return false;
           if ((d.id === 'doc-dl' || d.id === 'doc-passport' || d.id === 'doc-pan') && d.status === 'Not Uploaded' && !d.documentNumber && !d.customFileUrl) {
             return false;
           }
@@ -536,10 +550,29 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
     });
   };
 
-  const handleAddDocument = (e: React.FormEvent) => {
+  const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const todayStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const userId = user?.email || user?.mobile || 'citizen_user';
+
+    let finalFileUrl: string | undefined = undefined;
+    let finalFileType: 'pdf' | 'jpg' | 'png' = 'pdf';
+    let finalFileSize: string = '-';
+
+    if (modalFileState) {
+      showToast('Processing & uploading document file...');
+      try {
+        const { compressedFile, dataUrl } = await compressImageFile(modalFileState.file, 2400, 0.92);
+        finalFileType = modalFileState.fileType;
+        finalFileSize = modalFileState.formattedSize;
+
+        const res = await uploadDocumentToStorage(userId, modalFileState.file, 'documents');
+        finalFileUrl = res.downloadUrl || dataUrl;
+      } catch (err) {
+        console.warn('Error processing modal document file:', err);
+      }
+    }
 
     if (selectedDocType === 'other') {
       if (!customDocNameInput.trim()) {
@@ -556,14 +589,14 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
         name: customDocNameInput.trim(),
         category: 'other',
         iconType: 'other',
-        status: modalFileState ? 'Verified' : docNumberInput.trim() ? 'Pending Verification' : 'Not Uploaded',
-        uploadDate: modalFileState || docNumberInput.trim() ? todayStr : '-',
-        fileSize: modalFileState ? modalFileState.formattedSize : docNumberInput.trim() ? 'Verified' : '-',
-        fileType: modalFileState ? modalFileState.fileType : 'pdf',
+        status: finalFileUrl || docNumberInput.trim() ? 'Verified' : 'Not Uploaded',
+        uploadDate: finalFileUrl || docNumberInput.trim() ? todayStr : '-',
+        fileSize: finalFileUrl ? finalFileSize : docNumberInput.trim() ? 'Verified' : '-',
+        fileType: finalFileType,
         documentNumber: docNumberInput.trim() || undefined,
         issuingAuthority: 'Issued Document Authority',
         isOptional: true,
-        customFileUrl: modalFileState?.objectUrl || undefined,
+        customFileUrl: finalFileUrl,
       };
 
       setDocuments(prev => [...prev, newCustomDoc]);
@@ -577,14 +610,14 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
         name: targetType.name,
         category: 'identity',
         iconType: targetType.iconType,
-        status: modalFileState ? 'Verified' : docNumberInput.trim() ? 'Pending Verification' : 'Not Uploaded',
-        uploadDate: modalFileState || docNumberInput.trim() ? todayStr : '-',
-        fileSize: modalFileState ? modalFileState.formattedSize : docNumberInput.trim() ? 'Verified' : '-',
-        fileType: modalFileState ? modalFileState.fileType : targetType.fileType,
+        status: finalFileUrl || docNumberInput.trim() ? 'Verified' : 'Not Uploaded',
+        uploadDate: finalFileUrl || docNumberInput.trim() ? todayStr : '-',
+        fileSize: finalFileUrl ? finalFileSize : docNumberInput.trim() ? 'Verified' : '-',
+        fileType: finalFileUrl ? finalFileType : targetType.fileType,
         documentNumber: docNumberInput.trim() || undefined,
         issuingAuthority: targetType.authority,
         isOptional: true,
-        customFileUrl: modalFileState?.objectUrl || undefined,
+        customFileUrl: finalFileUrl,
       };
 
       setDocuments(prev => [...prev, newDoc]);
@@ -760,13 +793,13 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
 
     const userId = user?.email || user?.mobile || 'citizen_user';
 
-    compressImageFile(file, 1000, 0.75).then(async ({ compressedFile, dataUrl, sizeKb }) => {
+    compressImageFile(file, 2400, 0.92).then(async ({ compressedFile, dataUrl, sizeKb }) => {
       setUploadProgress(50);
       let finalUrl = dataUrl;
       let storagePath: string | undefined = undefined;
 
       try {
-        const res = await uploadDocumentToStorage(userId, compressedFile, 'documents');
+        const res = await uploadDocumentToStorage(userId, file, 'documents');
         if (res.downloadUrl) {
           finalUrl = res.downloadUrl;
           storagePath = res.storagePath;
@@ -812,10 +845,28 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
   };
 
   // Handle Download Action
-  const handleDownload = (doc: DocumentItem) => {
+  const handleDownload = async (doc: DocumentItem) => {
     showToast(`⬇ Downloading ${doc.name}...`);
     
-    // Create simulated file content or trigger download
+    if (doc.customFileUrl) {
+      try {
+        const resolvedUrl = await resolveFileUrl(doc.customFileUrl);
+        if (resolvedUrl) {
+          const a = document.createElement('a');
+          a.href = resolvedUrl;
+          a.download = `${doc.name.replace(/\s+/g, '_')}`;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          return;
+        }
+      } catch (e) {
+        console.warn('Error downloading custom file:', e);
+      }
+    }
+
+    // Create simulated file content or trigger download fallback
     const dummyContent = `OFFICIAL GOVERNMENT VERIFIED DOCUMENT\n\nDocument Name: ${doc.name}\nDocument ID: ${doc.documentNumber || 'VERIFIED-SFF-2026'}\nIssued By: ${doc.issuingAuthority || 'Government Authority'}\nVerification Status: ${doc.status}\nDate: ${doc.uploadDate}\n\nDigitally Signed by Self Fill Forms e-District Portal.`;
     const blob = new Blob([dummyContent], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -1278,26 +1329,56 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ user, onUpdateUser
                     </h1>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Name of Holder</span>
-                      <span className="font-extrabold text-slate-800 text-sm">{user?.name || 'Citizen Name'}</span>
+                  {previewDoc.customFileUrl ? (
+                    <div className="space-y-3">
+                      <div className="w-full max-h-[380px] bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-2 flex items-center justify-center">
+                        {previewDoc.fileType === 'pdf' ? (
+                          <iframe
+                            src={previewDoc.customFileUrl}
+                            title={previewDoc.name}
+                            className="w-full h-[340px] rounded-xl border-none"
+                          />
+                        ) : (
+                          <SmartImage
+                            src={previewDoc.customFileUrl}
+                            alt={previewDoc.name}
+                            className="max-h-[350px] max-w-full object-contain rounded-xl shadow-xs"
+                          />
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Document Number</span>
+                          <span className="font-mono font-bold text-slate-800">{previewDoc.documentNumber || 'VERIFIED'}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Format & Size</span>
+                          <span className="font-bold text-slate-800">{previewDoc.fileType.toUpperCase()} ({previewDoc.fileSize})</span>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Document ID / Roll No</span>
-                      <span className="font-mono font-extrabold text-slate-900 text-xs">
-                        {previewDoc.documentNumber || 'VERIFIED-SFF-8812'}
-                      </span>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Name of Holder</span>
+                        <span className="font-extrabold text-slate-800 text-sm">{user?.name || 'Citizen Name'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Document ID / Roll No</span>
+                        <span className="font-mono font-extrabold text-slate-900 text-xs">
+                          {previewDoc.documentNumber || 'VERIFIED-SFF-8812'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Verification Date</span>
+                        <span className="font-semibold text-slate-700">{previewDoc.uploadDate}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">File Format & Size</span>
+                        <span className="font-semibold text-slate-700">{previewDoc.fileType.toUpperCase()} ({previewDoc.fileSize})</span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Verification Date</span>
-                      <span className="font-semibold text-slate-700">{previewDoc.uploadDate}</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">File Format & Size</span>
-                      <span className="font-semibold text-slate-700">{previewDoc.fileType.toUpperCase()} ({previewDoc.fileSize})</span>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Watermark Seal Visual */}
                   <div className="p-6 bg-blue-50/50 border border-blue-200 rounded-2xl text-center space-y-2 relative overflow-hidden">

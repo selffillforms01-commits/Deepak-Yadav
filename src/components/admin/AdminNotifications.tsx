@@ -112,6 +112,16 @@ export const AdminNotifications: React.FC<AdminNotificationsProps> = ({ darkMode
   // Status Filter for User Requests
   const [requestStatusFilter, setRequestStatusFilter] = useState<'All' | 'Pending' | 'In Progress' | 'Completed'>('All');
 
+  // Delete Confirmation Modal & Toast State
+  const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
+    type: 'single-notif' | 'bulk-notif' | 'single-request' | 'bulk-request';
+    id?: string;
+    count?: number;
+    title?: string;
+  } | null>(null);
+
+  const [actionToast, setActionToast] = useState<string | null>(null);
+
   const loadData = () => {
     setUserRequests(adminStore.getForms());
     setSentNotifications(adminStore.getNotifications());
@@ -275,75 +285,73 @@ ${jobData.otherDetails ? `\n📌 Important Details: ${jobData.otherDetails}` : '
 
   const handleDeleteNotification = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (confirm('Are you sure you want to delete this notification?')) {
-      try {
-        adminStore.deleteNotification(id);
-        setSentNotifications((prev) => prev.filter((n) => n.id !== id));
-        setSelectedNotificationIds((prev) => prev.filter((i) => i !== id));
-        alert('Notification deleted successfully!');
-      } catch (err) {
-        console.error('Failed to delete notification:', err);
-        alert('Failed to delete notification: ' + (err as Error).message);
-      }
-    }
+    const target = sentNotifications.find((n) => n.id === id);
+    setDeleteConfirmModal({
+      type: 'single-notif',
+      id,
+      title: target?.title || id,
+    });
   };
 
   const handleBulkDeleteNotifications = () => {
     if (selectedNotificationIds.length === 0) return;
-    if (confirm(`Are you sure you want to delete ${selectedNotificationIds.length} selected notification(s)?`)) {
-      try {
-        adminStore.bulkDeleteNotifications(selectedNotificationIds);
-        setSentNotifications((prev) => prev.filter((n) => !selectedNotificationIds.includes(n.id)));
-        setSelectedNotificationIds([]);
-        alert(`${selectedNotificationIds.length} notification(s) deleted successfully!`);
-      } catch (err) {
-        console.error('Failed to bulk delete notifications:', err);
-        alert('Failed to bulk delete notifications: ' + (err as Error).message);
-      }
-    }
-  };
-
-  const toggleSelectNotification = (id: string) => {
-    setSelectedNotificationIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
-  };
-
-  const toggleSelectAllNotifications = () => {
-    if (selectedNotificationIds.length === filteredSent.length && filteredSent.length > 0) {
-      setSelectedNotificationIds([]);
-    } else {
-      setSelectedNotificationIds(filteredSent.map((n) => n.id));
-    }
+    setDeleteConfirmModal({
+      type: 'bulk-notif',
+      count: selectedNotificationIds.length,
+    });
   };
 
   const handleDeleteRequest = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (confirm('Are you sure you want to delete this user request?')) {
-      try {
-        adminStore.deleteForm(id);
-        setUserRequests((prev) => prev.filter((r) => r.id !== id));
-        setSelectedRequestIds((prev) => prev.filter((i) => i !== id));
-        alert('User request deleted successfully!');
-      } catch (err) {
-        console.error('Failed to delete user request:', err);
-        alert('Failed to delete user request: ' + (err as Error).message);
-      }
-    }
+    const target = userRequests.find((r) => r.id === id);
+    setDeleteConfirmModal({
+      type: 'single-request',
+      id,
+      title: target ? `${target.serviceTitle} (${target.applicantId || target.applicantName})` : id,
+    });
   };
 
   const handleBulkDeleteRequests = () => {
     if (selectedRequestIds.length === 0) return;
-    if (confirm(`Are you sure you want to delete ${selectedRequestIds.length} selected user request(s)?`)) {
-      try {
+    setDeleteConfirmModal({
+      type: 'bulk-request',
+      count: selectedRequestIds.length,
+    });
+  };
+
+  const executeDeleteAction = () => {
+    if (!deleteConfirmModal) return;
+
+    const { type, id } = deleteConfirmModal;
+
+    try {
+      if (type === 'single-notif' && id) {
+        adminStore.deleteNotification(id);
+        setSentNotifications((prev) => prev.filter((n) => n.id !== id));
+        setSelectedNotificationIds((prev) => prev.filter((i) => i !== id));
+        setActionToast('Notification deleted successfully!');
+      } else if (type === 'bulk-notif') {
+        adminStore.bulkDeleteNotifications(selectedNotificationIds);
+        setSentNotifications((prev) => prev.filter((n) => !selectedNotificationIds.includes(n.id)));
+        setActionToast(`${selectedNotificationIds.length} notification(s) deleted successfully!`);
+        setSelectedNotificationIds([]);
+      } else if (type === 'single-request' && id) {
+        adminStore.deleteForm(id);
+        setUserRequests((prev) => prev.filter((r) => r.id !== id));
+        setSelectedRequestIds((prev) => prev.filter((i) => i !== id));
+        setActionToast('User request deleted successfully!');
+      } else if (type === 'bulk-request') {
         adminStore.bulkDeleteForms(selectedRequestIds);
         setUserRequests((prev) => prev.filter((r) => !selectedRequestIds.includes(r.id)));
+        setActionToast(`${selectedRequestIds.length} user request(s) deleted successfully!`);
         setSelectedRequestIds([]);
-        alert(`${selectedRequestIds.length} user request(s) deleted successfully!`);
-      } catch (err) {
-        console.error('Failed to bulk delete user requests:', err);
-        alert('Failed to bulk delete user requests: ' + (err as Error).message);
       }
+    } catch (err) {
+      console.error('Failed to execute delete:', err);
+      setActionToast('Failed to delete: ' + (err as Error).message);
+    } finally {
+      setDeleteConfirmModal(null);
+      setTimeout(() => setActionToast(null), 3500);
     }
   };
 
@@ -358,6 +366,20 @@ ${jobData.otherDetails ? `\n📌 Important Details: ${jobData.otherDetails}` : '
       setSelectedRequestIds([]);
     } else {
       setSelectedRequestIds(filteredRequests.map((r) => r.id));
+    }
+  };
+
+  const toggleSelectNotification = (id: string) => {
+    setSelectedNotificationIds((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllNotifications = () => {
+    if (selectedNotificationIds.length === filteredSent.length && filteredSent.length > 0) {
+      setSelectedNotificationIds([]);
+    } else {
+      setSelectedNotificationIds(filteredSent.map((n) => n.id));
     }
   };
 
@@ -1365,6 +1387,58 @@ ${jobData.otherDetails ? `\n📌 Important Details: ${jobData.otherDetails}` : '
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteConfirmModal && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-[#0B132B] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4 text-slate-100 relative">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-base text-slate-100">Confirm Permanent Delete</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {deleteConfirmModal.type.includes('bulk')
+                    ? `Are you sure you want to delete ${deleteConfirmModal.count} item(s)?`
+                    : `Are you sure you want to delete "${deleteConfirmModal.title || 'this item'}"?`}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl text-xs text-rose-300 font-bold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>This action is permanent and will remove the item completely.</span>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmModal(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={executeDeleteAction}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-rose-600/30 transition-transform active:scale-95 cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Now</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Action Toast Banner */}
+      {actionToast && (
+        <div className="fixed top-5 right-5 z-[120] bg-emerald-600 text-white font-black text-xs px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce">
+          <CheckCircle2 className="w-4 h-4 text-white" />
+          <span>{actionToast}</span>
         </div>
       )}
     </div>

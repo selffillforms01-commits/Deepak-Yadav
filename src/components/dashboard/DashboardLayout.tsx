@@ -30,6 +30,8 @@ import { NotificationsPage } from './NotificationsPage';
 import { ProfilePage } from './ProfilePage';
 import { AIAssistantPage } from './AIAssistantPage';
 import { HelpSupportModal } from '../HelpSupportModal';
+import { adminStore } from '../admin/adminStore';
+import { AdminFormRecord } from '../admin/AdminTypes';
 
 interface DashboardLayoutProps {
   user: UserProfile;
@@ -184,9 +186,47 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     date: string;
     status: string;
     statusColor: string;
+    remarks?: string;
   }
 
-  const userRequests: UserRequestItem[] = [];
+  const [allForms, setAllForms] = useState<AdminFormRecord[]>(() => adminStore.getForms());
+
+  useEffect(() => {
+    const loadForms = () => {
+      setAllForms(adminStore.getForms());
+    };
+    loadForms();
+    const unsubscribe = adminStore.subscribe(loadForms);
+    return () => unsubscribe();
+  }, []);
+
+  const uEmail = (user.email || '').toLowerCase().trim();
+  const uMobile = (user.mobile || '').toLowerCase().trim();
+  const uId = (user.sffUserId || user.userId || '').toLowerCase().trim();
+
+  const myForms = allForms.filter((f) => {
+    return (
+      (!!uEmail && f.applicantEmail.toLowerCase().includes(uEmail)) ||
+      (!!uMobile && f.applicantMobile.toLowerCase().includes(uMobile)) ||
+      (!!uId && f.applicantId.toLowerCase().includes(uId))
+    );
+  });
+
+  const userRequests: UserRequestItem[] = myForms.map((f) => {
+    let statusColor = 'bg-blue-50 text-[#0B3B8C] border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800';
+    if (f.status === 'Approved') statusColor = 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
+    if (f.status === 'Rejected') statusColor = 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
+    if (f.status === 'In Progress') statusColor = 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
+
+    return {
+      id: f.formNumber || f.id,
+      formName: f.serviceTitle || 'Application Request',
+      date: f.submissionDate ? new Date(f.submissionDate).toLocaleDateString('en-IN') : 'Recently',
+      status: f.status || 'Pending',
+      statusColor,
+      remarks: f.remarks,
+    };
+  });
 
   const isAtRootHome = currentTab === 'home' && servicesSubView === 'main' && aiSubView === 'chat' && navHistory.length <= 1 && !showRequestsModal && !showProfileMenu;
 
@@ -562,6 +602,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                       </span>
                     </div>
                     <div className="text-xs font-bold text-slate-800 dark:text-slate-100">{req.formName}</div>
+                    {req.remarks && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800/80 p-2 rounded-lg border border-slate-200/60 dark:border-slate-600/60">
+                        <span className="font-bold text-slate-700 dark:text-slate-200">Admin Remarks:</span> {req.remarks}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/50 dark:border-slate-600">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-slate-400" /> Submitted on {req.date}

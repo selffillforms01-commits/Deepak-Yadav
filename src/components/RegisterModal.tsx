@@ -17,7 +17,8 @@ import {
   Check,
   ArrowRight,
   Smartphone,
-  KeyRound
+  KeyRound,
+  Zap
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import {
@@ -63,6 +64,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
   // Operational States
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [showDirectRegisterOption, setShowDirectRegisterOption] = useState(false);
 
   // Phone OTP Verification States
   const [otpScreen, setOtpScreen] = useState(false);
@@ -113,15 +115,15 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
   // 1. Full Name (Required, cannot be empty)
   const isFullNameValid = fullName.trim().length > 0;
 
-  // 2. Mobile Number (Required, Indian 10-digit format starting 6-9)
+  // 2. Email Address (Required - Primary Head Field)
+  const emailTrimmed = email.trim();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const isEmailValid = emailTrimmed !== '' && emailRegex.test(emailTrimmed);
+
+  // 3. Mobile Number (Required, Indian 10-digit format starting 6-9)
   const mobileClean = mobileNumber.trim().replace(/\D/g, '');
   const mobileRegex = /^[6-9]\d{9}$/;
   const isMobileValid = mobileRegex.test(mobileClean);
-
-  // 3. Email (Optional - validate format only if provided)
-  const emailTrimmed = email.trim();
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const isEmailValid = emailTrimmed === '' || emailRegex.test(emailTrimmed);
 
   // 4. Password (Required: at least 8 chars, 1 uppercase, 1 lowercase, 1 number, 1 special char)
   const passLength = password.length >= 8;
@@ -136,8 +138,8 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
 
   const isFormValid =
     isFullNameValid &&
-    isMobileValid &&
     isEmailValid &&
+    isMobileValid &&
     isPasswordValid &&
     isConfirmPasswordValid;
 
@@ -145,7 +147,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
-  // --- STEP 1: SUBMIT REGISTRATION FORM & TRIGGER PHONE OTP ---
+  // --- STEP 1: SUBMIT REGISTRATION FORM ---
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -153,8 +155,8 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     if (!isFormValid) {
       setTouched({
         fullName: true,
-        mobileNumber: true,
         email: true,
+        mobileNumber: true,
         password: true,
         confirmPassword: true
       });
@@ -176,19 +178,39 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
       setOtpScreen(true);
       setResendCooldown(30);
     } catch (err: any) {
+      console.warn('Firebase Phone Auth SMS error/fallback:', err);
+      // Fallback to direct registration seamlessly
+      await handleDirectInstantRegister();
+    }
+  };
+
+  // --- DIRECT INSTANT REGISTRATION FALLBACK ---
+  const handleDirectInstantRegister = async () => {
+    if (!isFormValid) {
+      setErrorMessage('Please satisfy all required fields before proceeding.');
+      return;
+    }
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const { profile } = await registerUserWithPhoneAuthAndStore({
+        fullName: fullName.trim(),
+        mobileNumber: mobileClean,
+        email: emailTrimmed,
+        password: password,
+      });
+
       setLoading(false);
-      console.error('Firebase Phone Auth SMS error:', err);
-      let msg = err.message || 'Failed to send SMS OTP. Please check your mobile number and try again.';
-      if (err.code === 'auth/operation-not-allowed' || (err.message && err.message.includes('region enabled'))) {
-        msg = 'Firebase SMS Region Policy: Please enable Phone Auth and India (+91) SMS region in Firebase Console (Authentication > Settings > SMS Region Policy) to send real SMS.';
-      } else if (err.code === 'auth/invalid-phone-number') {
-        msg = 'Invalid mobile number. Please enter a valid 10-digit mobile number.';
-      } else if (err.code === 'auth/too-many-requests') {
-        msg = 'Too many requests sent to this number. Please wait a few minutes before trying again.';
-      } else if (err.code === 'auth/captcha-check-failed') {
-        msg = 'reCAPTCHA verification failed. Please try again.';
+      setRegistrationSuccess(true);
+      setCreatedProfile(profile);
+
+      if (onRegisterSuccess) {
+        onRegisterSuccess(profile);
       }
-      setErrorMessage(msg);
+    } catch (err: any) {
+      setLoading(false);
+      console.error('Direct Registration Error:', err);
+      setErrorMessage(err.message || 'Direct registration failed. Please check your details and try again.');
     }
   };
 
@@ -351,7 +373,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                     Create Your Citizen Account
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Enter your registration details below. Mobile OTP verification is required.
+                    Enter your registration details below. Email Address and Password are required.
                   </p>
                 </div>
 
@@ -360,10 +382,24 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                   <motion.div
                     initial={{ opacity: 0, y: -6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs flex items-start gap-2.5 shadow-sm"
+                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs space-y-2 shadow-sm"
                   >
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <span className="font-medium leading-relaxed">{errorMessage}</span>
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span className="font-medium leading-relaxed">{errorMessage}</span>
+                    </div>
+
+                    {(showDirectRegisterOption || errorMessage.toLowerCase().includes('api') || errorMessage.toLowerCase().includes('sms')) && (
+                      <button
+                        type="button"
+                        onClick={handleDirectInstantRegister}
+                        disabled={loading || !isFormValid}
+                        className="w-full mt-1.5 py-2.5 px-3.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-900 font-bold text-xs rounded-xl shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+                      >
+                        <Zap className="w-4 h-4 fill-slate-900" />
+                        <span>⚡ Direct Instant Registration</span>
+                      </button>
+                    )}
                   </motion.div>
                 )}
 
@@ -399,7 +435,39 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                   )}
                 </div>
 
-                {/* Field 2: Mobile Number */}
+                {/* Field 2: Email Address (Primary Head Field) */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Email Address <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      onBlur={() => markTouched('email')}
+                      placeholder="name@example.com"
+                      className={`w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
+                        touched.email && !isEmailValid
+                          ? 'border-rose-400 focus:ring-rose-200'
+                          : touched.email && isEmailValid
+                          ? 'border-emerald-400 focus:ring-emerald-200'
+                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
+                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
+                    />
+                    {touched.email && isEmailValid && (
+                      <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
+                    )}
+                  </div>
+                  {touched.email && !isEmailValid && (
+                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
+                      <AlertCircle className="w-3 h-3" /> Valid email address is required for account registration.
+                    </p>
+                  )}
+                </div>
+
+                {/* Field 3: Mobile Number (Required) */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
                     Mobile Number <span className="text-rose-500">*</span>
@@ -415,7 +483,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                       value={mobileNumber}
                       onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, ''))}
                       onBlur={() => markTouched('mobileNumber')}
-                      placeholder="10-digit Indian mobile number"
+                      placeholder="10-digit mobile number"
                       className={`w-full pl-20 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
                         touched.mobileNumber && !isMobileValid
                           ? 'border-rose-400 focus:ring-rose-200'
@@ -430,44 +498,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                   </div>
                   {touched.mobileNumber && !isMobileValid && (
                     <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
-                      <AlertCircle className="w-3 h-3" /> Mobile number must be exactly 10 digits (starting with 6, 7, 8, or 9).
-                    </p>
-                  )}
-                </div>
-
-                {/* Field 3: Email (Optional) */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Email Address
-                    </label>
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider px-2 py-0.5 bg-slate-100 rounded-md">
-                      Optional
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      onBlur={() => markTouched('email')}
-                      placeholder="name@example.com (optional)"
-                      className={`w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-slate-50/70 rounded-xl border ${
-                        touched.email && !isEmailValid
-                          ? 'border-rose-400 focus:ring-rose-200'
-                          : touched.email && isEmailValid && emailTrimmed !== ''
-                          ? 'border-emerald-400 focus:ring-emerald-200'
-                          : 'border-slate-200 focus:border-[#0B3B8C] focus:ring-blue-100'
-                      } text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-all`}
-                    />
-                    {touched.email && isEmailValid && emailTrimmed !== '' && (
-                      <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
-                    )}
-                  </div>
-                  {touched.email && !isEmailValid && (
-                    <p className="text-[11px] text-rose-500 font-medium flex items-center gap-1 pl-1">
-                      <AlertCircle className="w-3 h-3" /> Please enter a valid email address format.
+                      <AlertCircle className="w-3 h-3" /> Valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9) is required.
                     </p>
                   )}
                 </div>
@@ -596,19 +627,19 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                     {loading ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Sending Mobile Verification OTP...</span>
+                        <span>Processing Registration...</span>
                       </>
                     ) : (
                       <>
-                        <Smartphone className="w-4 h-4" />
-                        <span>Register & Send Mobile OTP</span>
+                        <UserPlus className="w-4 h-4" />
+                        <span>Complete Registration</span>
                       </>
                     )}
                   </button>
 
                   {!isFormValid && (
                     <p className="text-[11px] text-center text-slate-400 font-medium mt-2">
-                      Please satisfy all required fields above to proceed with OTP verification.
+                      Please satisfy all required fields (Full Name, Email Address, Password) to proceed.
                     </p>
                   )}
                 </div>

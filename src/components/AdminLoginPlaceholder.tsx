@@ -41,7 +41,7 @@ export const AdminLoginPlaceholder: React.FC<AdminLoginPlaceholderProps> = ({
           return;
         }
         if (twoFactorCode.trim() !== '123456' && twoFactorCode.trim().length !== 6) {
-          setError('Invalid 2FA Code. (Demo 2FA Code: 123456)');
+          setError('Invalid 2FA Code. (Default 2FA Code: 123456)');
           return;
         }
       }

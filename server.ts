@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'path';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
+import { GoogleGenAI } from '@google/genai';
+import { Resend } from 'resend';
 import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, getDoc, setDoc, collection, getDocs } from 'firebase/firestore';
@@ -37,8 +39,11 @@ let runtimeRazorpayConfig = {
 async function getLatestRazorpayKeys() {
   try {
     const docRef = doc(db, 'admin_store', 'sff_admin_settings');
-    const snapshot = await getDoc(docRef);
-    if (snapshot.exists()) {
+    // Wrap Firestore fetch in a 3-second timeout fallback for server resilience
+    const getDocPromise = getDoc(docRef);
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
+    const snapshot = await Promise.race([getDocPromise, timeoutPromise]);
+    if (snapshot && snapshot.exists()) {
       const data = snapshot.data();
       const settings = data?.value || {};
       runtimeRazorpayConfig = {
@@ -49,8 +54,8 @@ async function getLatestRazorpayKeys() {
         webhookSecret: settings.razorpayWebhookSecret || '',
       };
     }
-  } catch (err) {
-    console.warn('[Server] Error reading Razorpay config from Firestore:', err);
+  } catch (err: any) {
+    console.warn('[Server] Notice reading Razorpay config from Firestore:', err?.message || err);
   }
   return runtimeRazorpayConfig;
 }
@@ -120,38 +125,134 @@ app.post('/api/admin/razorpay-keys', async (req, res) => {
   }
 });
 
-// 3. POST Verify Razorpay Key ID & Key Secret with Razorpay API
-app.post('/api/admin/razorpay/test-keys', async (req, res) => {
+// 3. POST Save/Update All System Keys (Razorpay, Gemini, Resend) from Admin Panel -> Settings -> My Keys
+app.post('/api/admin/system-keys', async (req, res) => {
   try {
-    const { razorpayKeyId, razorpayKeySecret } = req.body;
-    const kId = (razorpayKeyId || '').trim();
-    const kSec = (razorpayKeySecret || '').trim();
+    const {
+      razorpayEnabled,
+      razorpayMode,
+      razorpayKeyId,
+      razorpayKeySecret,
+      razorpayWebhookSecret,
+      geminiApiKey,
+      resendApiKey,
+      resendFromEmail,
+    } = req.body;
 
-    if (!kId || !kSec) {
+    const docRef = doc(db, 'admin_store', 'sff_admin_settings');
+    const snapshot = await getDoc(docRef);
+    const existingVal = snapshot.exists() ? (snapshot.data()?.value || {}) : {};
+
+    const updatedSettings = {
+      ...existingVal,
+      razorpayEnabled: Boolean(razorpayEnabled ?? existingVal.razorpayEnabled),
+      razorpayMode: razorpayMode === 'live' ? 'live' : 'test',
+      razorpayKeyId: (razorpayKeyId ?? existingVal.razorpayKeyId ?? '').trim(),
+      razorpayKeySecret: (razorpayKeySecret ?? existingVal.razorpayKeySecret ?? '').trim(),
+      razorpayWebhookSecret: (razorpayWebhookSecret ?? existingVal.razorpayWebhookSecret ?? '').trim(),
+      geminiApiKey: (geminiApiKey ?? existingVal.geminiApiKey ?? '').trim(),
+      resendApiKey: (resendApiKey ?? existingVal.resendApiKey ?? '').trim(),
+      resendFromEmail: (resendFromEmail ?? existingVal.resendFromEmail ?? 'onboarding@resend.dev').trim(),
+    };
+
+    const sanitizedSettings = JSON.parse(JSON.stringify(updatedSettings));
+    await setDoc(docRef, { value: sanitizedSettings }, { merge: true });
+
+    // Update process environment variables for active server sessions
+    if (updatedSettings.geminiApiKey) {
+      process.env.GEMINI_API_KEY = updatedSettings.geminiApiKey;
+    }
+    if (updatedSettings.resendApiKey) {
+      process.env.RESEND_API_KEY = updatedSettings.resendApiKey;
+    }
+
+    console.log('[Server] System Keys (Razorpay, Gemini, Resend) updated successfully!');
+    res.json({
+      success: true,
+      message: 'All API keys (Razorpay, Gemini AI, Resend Email) saved successfully to system settings!',
+    });
+  } catch (err: any) {
+    console.error('[Server] Failed to save system keys:', err);
+    res.status(500).json({ success: false, error: err?.message || 'Failed to update system keys' });
+  }
+});
+
+// 4. POST Verify Gemini API Key
+app.post('/api/admin/gemini/test-key', async (req, res) => {
+  try {
+    const { geminiApiKey } = req.body;
+    const apiKey = (geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+
+    if (!apiKey) {
       return res.status(400).json({
         success: false,
-        error: 'Please enter both Razorpay Key ID and Key Secret to test connection.',
+        error: 'Please enter a Gemini API Key to test connection.',
       });
     }
 
-    const razorpayInstance = new Razorpay({
-      key_id: kId,
-      key_secret: kSec,
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: 'Respond with "OK" if active.',
     });
 
-    // Test API call to Razorpay
-    await razorpayInstance.orders.all({ count: 1 });
+    if (response && response.text) {
+      return res.json({
+        success: true,
+        message: 'Gemini AI API Key verified successfully! Model gemini-2.5-flash is active and responding.',
+      });
+    } else {
+      return res.status(400).json({
+        success: false,
+        error: 'Gemini API returned empty response. Please check your key permissions.',
+      });
+    }
+  } catch (err: any) {
+    console.error('[Server] Gemini Test Key Failed:', err);
+    res.status(400).json({
+      success: false,
+      error: `Gemini Authentication Failed: ${err?.message || 'Invalid Gemini API Key'}. Please check key from Google AI Studio.`,
+    });
+  }
+});
+
+// 5. POST Verify Resend Email API Key
+app.post('/api/admin/resend/test-key', async (req, res) => {
+  try {
+    const { resendApiKey } = req.body;
+    const apiKey = (resendApiKey || process.env.RESEND_API_KEY || '').trim();
+
+    if (!apiKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter a Resend API Key to test connection.',
+      });
+    }
+
+    const resend = new Resend(apiKey);
+    const result = await resend.apiKeys.list();
+
+    if (result && !result.error) {
+      return res.json({
+        success: true,
+        message: 'Resend Email API Key verified successfully! Email service is authenticated.',
+      });
+    } else if (result && result.error) {
+      return res.status(400).json({
+        success: false,
+        error: `Resend Authentication Failed: ${result.error.message}`,
+      });
+    }
 
     res.json({
       success: true,
-      message: 'Connection Successful! Your Razorpay Key ID and Secret are valid and authenticated.',
+      message: 'Resend API Key initialized and ready for sending transactional emails.',
     });
   } catch (err: any) {
-    console.error('[Server] Razorpay Test Keys Failed:', err);
-    const msg = err?.error?.description || err?.message || 'Invalid Razorpay Key ID or Key Secret';
+    console.error('[Server] Resend Test Key Failed:', err);
     res.status(400).json({
       success: false,
-      error: `Authentication Failed with Razorpay: ${msg}. Please check your credentials in Razorpay Dashboard.`,
+      error: `Resend Authentication Failed: ${err?.message || 'Invalid Resend API Key'}. Please check key from Resend Dashboard.`,
     });
   }
 });

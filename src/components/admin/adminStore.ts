@@ -13,7 +13,7 @@ import {
   MaintenanceTaskStatus,
 } from './AdminTypes';
 import { db } from '../../lib/firebase';
-import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 
 const STORAGE_KEYS = {
   USERS: 'sff_admin_users',
@@ -42,7 +42,6 @@ const DEFAULT_SETTINGS: AdminSystemSettings = {
   smtpPort: '587',
   smtpEmail: 'admin-notifications@sff.gov.in',
   emailNotificationsEnabled: true,
-  smsNotificationsEnabled: true,
   twoFactorAuthRequired: true,
   maintenanceMode: false,
   autoBackupInterval: 'Daily',
@@ -55,6 +54,9 @@ const DEFAULT_SETTINGS: AdminSystemSettings = {
   razorpayKeyId: '',
   razorpayKeySecret: '',
   razorpayWebhookSecret: '',
+  geminiApiKey: '',
+  resendApiKey: '',
+  resendFromEmail: 'onboarding@resend.dev',
 };
 
 // Default system super admin if none present
@@ -200,6 +202,7 @@ type StoreListener = () => void;
 
 class AdminStore {
   private listeners: Set<StoreListener> = new Set();
+  private lastLocalUpdate: Record<string, number> = {};
 
   constructor() {
     this.initFirestoreSync();
@@ -224,11 +227,16 @@ class AdminStore {
             if (snapshot.exists()) {
               const data = snapshot.data();
               if (data && data.value) {
-                try {
-                  localStorage.setItem(key, JSON.stringify(data.value));
-                  this.notify();
-                } catch (e) {
-                  console.warn(`Error applying ${key} snapshot:`, e);
+                const firestoreTs = data.updatedTimestamp || 0;
+                const localTs = this.lastLocalUpdate[key] || 0;
+                // Only overwrite local storage if Firestore snapshot is newer or equal
+                if (firestoreTs >= localTs) {
+                  try {
+                    localStorage.setItem(key, JSON.stringify(data.value));
+                    this.notify();
+                  } catch (e) {
+                    console.warn(`Error applying ${key} snapshot:`, e);
+                  }
                 }
               }
             }
@@ -254,11 +262,17 @@ class AdminStore {
 
   private setItem<T>(key: string, value: T): void {
     try {
+      const now = Date.now();
+      this.lastLocalUpdate[key] = now;
       localStorage.setItem(key, JSON.stringify(value));
       this.notify();
       // Asynchronously sync to Cloud Firestore
       const sanitizedValue = JSON.parse(JSON.stringify(value ?? null));
-      setDoc(doc(db, 'admin_store', key), { value: sanitizedValue, updatedAt: new Date().toISOString() }, { merge: true }).catch((e) => {
+      setDoc(
+        doc(db, 'admin_store', key),
+        { value: sanitizedValue, updatedAt: new Date().toISOString(), updatedTimestamp: now },
+        { merge: false }
+      ).catch((e) => {
         console.warn('Failed to sync adminStore key to Firestore:', key, e);
       });
     } catch (e) {
@@ -301,9 +315,25 @@ class AdminStore {
   }
 
   public deleteUser(userId: string): void {
-    const users = this.getUsers().filter((u) => u.id !== userId);
+    const targetUser = this.getUsers().find((u) => u.id === userId || u.email === userId || u.mobile === userId);
+    const users = this.getUsers().filter((u) => u.id !== userId && u.email !== userId && u.mobile !== userId);
     this.setItem(STORAGE_KEYS.USERS, users);
     this.addLog('User', `Deleted user ID ${userId}`);
+
+    // Permanently remove from Firestore collections and local user caches
+    try {
+      const keysToDelete = [userId, targetUser?.email, targetUser?.mobile].filter(Boolean) as string[];
+      keysToDelete.forEach((key) => {
+        deleteDoc(doc(db, 'users', key)).catch(() => {});
+        deleteDoc(doc(db, 'user_documents', key)).catch(() => {});
+        deleteDoc(doc(db, 'user_profile', key)).catch(() => {});
+        const safeKey = key.replace(/[^a-zA-Z0-9_.-]/g, '_').toLowerCase();
+        localStorage.removeItem(`sff_user_profile_${safeKey}`);
+        localStorage.removeItem(`sff_user_documents_${safeKey}`);
+      });
+    } catch (e) {
+      console.warn('Failed to delete user Firestore documents:', e);
+    }
   }
 
   // --- DOCUMENTS ---
@@ -333,10 +363,21 @@ class AdminStore {
   // --- SERVICES ---
   public getServices(): AdminServiceRecord[] {
     const services = this.getItem<AdminServiceRecord[]>(STORAGE_KEYS.SERVICES, []);
-    if (!services || services.length === 0) {
-      return DEFAULT_SERVICES;
+    let list = services;
+    if (!list || list.length === 0) {
+      list = DEFAULT_SERVICES;
     }
-    return services;
+    // Deduplicate by ID and Title
+    const seen = new Set<string>();
+    const cleanList: AdminServiceRecord[] = [];
+    list.forEach((s) => {
+      const key = (s.title || s.id || '').trim().toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        cleanList.push(s);
+      }
+    });
+    return cleanList;
   }
 
   public resetDefaultServices(): void {
@@ -379,7 +420,16 @@ class AdminStore {
   // --- FORMS ---
   public getForms(): AdminFormRecord[] {
     const forms = this.getItem<AdminFormRecord[]>(STORAGE_KEYS.FORMS, []);
-    return [...forms].sort((a, b) => {
+    const seen = new Set<string>();
+    const cleanForms: AdminFormRecord[] = [];
+    forms.forEach((f) => {
+      const key = f.id || f.formNumber;
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        cleanForms.push(f);
+      }
+    });
+    return cleanForms.sort((a, b) => {
       const timeA = new Date(a.submissionDate).getTime() || 0;
       const timeB = new Date(b.submissionDate).getTime() || 0;
       return timeB - timeA;
@@ -404,25 +454,52 @@ class AdminStore {
     reviewedBy: string = 'Super Admin'
   ): void {
     const forms = this.getForms();
-    const updated = forms.map((f) =>
-      f.id === formId
-        ? {
-            ...f,
-            status,
-            remarks: remarks || f.remarks,
-            reviewedBy,
-            reviewedAt: new Date().toISOString(),
-          }
-        : f
-    );
+    let matchedForm: AdminFormRecord | undefined = undefined;
+
+    const updated = forms.map((f) => {
+      if (f.id === formId) {
+        matchedForm = {
+          ...f,
+          status,
+          remarks: remarks || f.remarks,
+          reviewedBy,
+          reviewedAt: new Date().toISOString(),
+        };
+        return matchedForm;
+      }
+      return f;
+    });
     this.setItem(STORAGE_KEYS.FORMS, updated);
     this.addLog('Form', `Form #${formId} set to status "${status}"`);
+
+    // Create official notification sent by Admin to the user
+    if (matchedForm) {
+      const recipient = matchedForm.applicantEmail || matchedForm.applicantMobile || matchedForm.applicantId;
+      this.saveNotification({
+        id: `NTF-STATUS-${Date.now()}`,
+        title: `📋 Application Status Update: ${matchedForm.serviceTitle || 'Form Submission'}`,
+        message: `Admin (${reviewedBy}) has updated your application #${matchedForm.formNumber || formId} status to "${status}". ${
+          remarks ? `Admin Remarks: "${remarks}"` : ''
+        }`,
+        notificationType: 'Application Status',
+        targetAudience: 'Selected Users',
+        targetMode: 'Single User',
+        targetValue: recipient,
+        priority: status === 'Approved' ? 'High' : 'Medium',
+        sentDate: new Date().toISOString(),
+        status: 'Sent',
+        createdBy: reviewedBy,
+      });
+    }
   }
 
   public deleteForm(formId: string): void {
     const forms = this.getForms().filter((f) => f.id !== formId);
     this.setItem(STORAGE_KEYS.FORMS, forms);
     this.addLog('Form', `Deleted form submission ID ${formId}`);
+
+    deleteDoc(doc(db, 'forms', formId)).catch(() => {});
+    deleteDoc(doc(db, 'form_requests', formId)).catch(() => {});
   }
 
   public bulkDeleteForms(formIds: string[]): void {
@@ -430,6 +507,11 @@ class AdminStore {
     const forms = this.getForms().filter((f) => !idSet.has(f.id));
     this.setItem(STORAGE_KEYS.FORMS, forms);
     this.addLog('Form', `Bulk deleted ${formIds.length} form submission(s)`);
+
+    formIds.forEach((id) => {
+      deleteDoc(doc(db, 'forms', id)).catch(() => {});
+      deleteDoc(doc(db, 'form_requests', id)).catch(() => {});
+    });
   }
 
   // --- NOTIFICATIONS ---
@@ -454,6 +536,9 @@ class AdminStore {
     const notifications = this.getNotifications().filter((n) => n.id !== id);
     this.setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
     this.addLog('System', `Deleted notification ID ${id}`);
+
+    deleteDoc(doc(db, 'notifications', id)).catch(() => {});
+    deleteDoc(doc(db, 'admin_notifications', id)).catch(() => {});
   }
 
   public bulkDeleteNotifications(ids: string[]): void {
@@ -461,6 +546,11 @@ class AdminStore {
     const notifications = this.getNotifications().filter((n) => !idSet.has(n.id));
     this.setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
     this.addLog('System', `Bulk deleted ${ids.length} notification(s)`);
+
+    ids.forEach((id) => {
+      deleteDoc(doc(db, 'notifications', id)).catch(() => {});
+      deleteDoc(doc(db, 'admin_notifications', id)).catch(() => {});
+    });
   }
 
   // --- ADMIN ACCOUNTS ---
@@ -501,7 +591,16 @@ class AdminStore {
 
   // --- TRANSACTIONS / ACCOUNTS ---
   public getTransactions(): TransactionRecord[] {
-    return this.getItem<TransactionRecord[]>(STORAGE_KEYS.TRANSACTIONS, []);
+    const txns = this.getItem<TransactionRecord[]>(STORAGE_KEYS.TRANSACTIONS, []);
+    const seen = new Set<string>();
+    const cleanTxns: TransactionRecord[] = [];
+    txns.forEach((t) => {
+      if (t.id && !seen.has(t.id)) {
+        seen.add(t.id);
+        cleanTxns.push(t);
+      }
+    });
+    return cleanTxns;
   }
 
   public saveTransaction(txn: TransactionRecord): void {
@@ -520,6 +619,28 @@ class AdminStore {
     const txns = this.getTransactions().filter((t) => t.id !== id);
     this.setItem(STORAGE_KEYS.TRANSACTIONS, txns);
     this.addLog('System', `Deleted transaction ID ${id}`);
+    deleteDoc(doc(db, 'transactions', id)).catch(() => {});
+  }
+
+  public bulkDeleteTransactions(ids: string[]): void {
+    const idSet = new Set(ids);
+    const txns = this.getTransactions().filter((t) => !idSet.has(t.id));
+    this.setItem(STORAGE_KEYS.TRANSACTIONS, txns);
+    this.addLog('System', `Bulk deleted ${ids.length} transaction record(s)`);
+    ids.forEach((id) => {
+      deleteDoc(doc(db, 'transactions', id)).catch(() => {});
+    });
+  }
+
+  public deleteTransactionsByType(type: 'Credit' | 'Debit'): void {
+    const txns = this.getTransactions().filter((t) => t.type !== type);
+    this.setItem(STORAGE_KEYS.TRANSACTIONS, txns);
+    this.addLog('System', `Cleared all ${type} transaction records`);
+  }
+
+  public clearAllTransactions(): void {
+    this.setItem(STORAGE_KEYS.TRANSACTIONS, []);
+    this.addLog('System', 'Cleared all transaction records from passbook ledger');
   }
 
   // --- MAINTENANCE STAFF & TASKS ---
@@ -772,10 +893,17 @@ class AdminStore {
     try {
       Object.values(STORAGE_KEYS).forEach((key) => {
         localStorage.removeItem(key);
+        try {
+          setDoc(doc(db, 'admin_store', key), { value: [], updatedAt: new Date().toISOString() }).catch(() => {});
+        } catch (e) {
+          // ignore
+        }
       });
       localStorage.removeItem('sff_logged_user');
       localStorage.removeItem('sff_user');
       localStorage.removeItem('sff_auth');
+      localStorage.removeItem('sff_user_documents');
+      localStorage.removeItem('sff_current_user_profile');
       this.notify();
       this.addLog('System', 'TOTAL DATABASE WIPED: All users, forms, documents, and records deleted successfully.');
     } catch (e) {

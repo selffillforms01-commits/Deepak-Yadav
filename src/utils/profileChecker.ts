@@ -11,6 +11,8 @@ export function mapAdminUserToUserProfile(adminUser: AdminUserRecord): UserProfi
     role: 'citizen',
     accountStatus: adminUser.status || 'Active',
     photoUrl: adminUser.photoUrl || '',
+    signatureUrl: adminUser.signatureUrl || '',
+    thumbImpressionUrl: adminUser.thumbImpressionUrl || '',
     aadhaarNumber: adminUser.aadhaarNumber || '',
     panNumber: adminUser.panNumber || '',
     district: adminUser.district || '',
@@ -425,9 +427,8 @@ export const checkCertificatesProfile = (user?: UserProfile): SectionCheckResult
     || p.annualIncome 
     || (isDocAvailableInStorage('doc-income', 'income') ? 'Verified Document' : '');
 
-  const casteCert = otherCerts.find(c => c.name.toLowerCase().includes('caste'))?.number 
-    || p.category 
-    || (isDocAvailableInStorage('doc-caste', 'caste') ? 'Verified Document' : '');
+  const userCat = (p.category || 'General').trim().toUpperCase();
+  const isReservedCategory = userCat.includes('SC') || userCat.includes('ST') || userCat.includes('OBC') || userCat.includes('SEBC');
 
   const residenceCert = p.domicileCertNumber 
     || otherCerts.find(c => c.name.toLowerCase().includes('residence') || c.name.toLowerCase().includes('domicile'))?.number 
@@ -443,14 +444,6 @@ export const checkCertificatesProfile = (user?: UserProfile): SectionCheckResult
       isMissing: !incomeCert || incomeCert.trim() === '',
     },
     {
-      key: 'casteCertificate',
-      labelEn: 'Caste Certificate',
-      labelHi: 'Caste Certificate',
-      labelOr: 'ଜାତି ପ୍ରମାଣପତ୍ର',
-      value: casteCert,
-      isMissing: !casteCert || casteCert.trim() === '',
-    },
-    {
       key: 'residenceCertificate',
       labelEn: 'Residence Certificate / Domicile',
       labelHi: 'Residence Certificate / Domicile',
@@ -459,6 +452,20 @@ export const checkCertificatesProfile = (user?: UserProfile): SectionCheckResult
       isMissing: !residenceCert || residenceCert.trim() === '',
     },
   ];
+
+  if (isReservedCategory) {
+    const casteCert = otherCerts.find(c => c.name.toLowerCase().includes('caste'))?.number 
+      || (isDocAvailableInStorage('doc-caste', 'caste') ? 'Verified Document' : '');
+
+    fields.push({
+      key: 'casteCertificate',
+      labelEn: 'Caste Certificate',
+      labelHi: 'Caste Certificate',
+      labelOr: 'ଜାତି ପ୍ରମାଣପତ୍ର',
+      value: casteCert,
+      isMissing: !casteCert || casteCert.trim() === '',
+    });
+  }
 
   const isDisabilityYes = Boolean(
     p.disabilityStatus &&

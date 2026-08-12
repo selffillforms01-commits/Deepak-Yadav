@@ -6,8 +6,8 @@
 
 export async function compressImageFile(
   file: File,
-  maxDimension = 1000,
-  quality = 0.72
+  maxDimension = 2400,
+  quality = 0.92
 ): Promise<{ compressedFile: File; dataUrl: string; sizeKb: number }> {
   return new Promise((resolve) => {
     // If not an image (e.g. PDF, DOC), convert to dataURL via FileReader safely
@@ -32,7 +32,7 @@ export async function compressImageFile(
       return;
     }
 
-    // Memory-safe URL.createObjectURL for huge image files (e.g. 10MB to 50MB+)
+    // Memory-safe URL.createObjectURL for large image files
     let objectUrl = '';
     try {
       objectUrl = URL.createObjectURL(file);
@@ -57,7 +57,7 @@ export async function compressImageFile(
         let width = img.width;
         let height = img.height;
 
-        // Downscale proportionally if larger than maxDimension
+        // Downscale proportionally ONLY if larger than maxDimension
         if (width > maxDimension || height > maxDimension) {
           if (width > height) {
             height = Math.round((height * maxDimension) / width);
@@ -79,46 +79,24 @@ export async function compressImageFile(
           return;
         }
 
+        // Enable high quality image smoothing
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
         // Draw image onto canvas
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
 
-        let dataUrl = canvas.toDataURL('image/jpeg', quality);
-
-        // If dataUrl is still larger than 400KB, perform secondary pass with 600px max limit
-        if (dataUrl.length > 500000) {
-          const secondDimension = 600;
-          let w2 = img.width;
-          let h2 = img.height;
-          if (w2 > secondDimension || h2 > secondDimension) {
-            if (w2 > h2) {
-              h2 = Math.round((h2 * secondDimension) / w2);
-              w2 = secondDimension;
-            } else {
-              w2 = Math.round((w2 * secondDimension) / h2);
-              h2 = secondDimension;
-            }
-          }
-          const canvas2 = document.createElement('canvas');
-          canvas2.width = w2;
-          canvas2.height = h2;
-          const ctx2 = canvas2.getContext('2d');
-          if (ctx2) {
-            ctx2.fillStyle = '#FFFFFF';
-            ctx2.fillRect(0, 0, w2, h2);
-            ctx2.drawImage(img, 0, 0, w2, h2);
-            dataUrl = canvas2.toDataURL('image/jpeg', 0.65);
-          }
-        }
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
 
         canvas.toBlob(
           (blob) => {
             cleanup();
-            if (blob) {
+            if (blob && blob.size < file.size) {
               const compressedFile = new File(
                 [blob],
-                file.name.replace(/\.[^/.]+$/, '') + '_compressed.jpg',
+                file.name.replace(/\.[^/.]+$/, '') + '_hd.jpg',
                 {
                   type: 'image/jpeg',
                   lastModified: Date.now(),
@@ -130,6 +108,7 @@ export async function compressImageFile(
                 sizeKb: Math.round(blob.size / 1024),
               });
             } else {
+              // Preserve original file if compressed version is not significantly better or larger
               resolve({
                 compressedFile: file,
                 dataUrl,

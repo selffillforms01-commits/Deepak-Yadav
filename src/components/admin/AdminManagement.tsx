@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Plus,
@@ -24,8 +24,13 @@ interface AdminManagementProps {
 export const AdminManagement: React.FC<AdminManagementProps> = ({ darkMode }) => {
   const [search, setSearch] = useState('');
   const [modalAdmin, setModalAdmin] = useState<Partial<AdminAccountRecord> | null>(null);
+  const [admins, setAdmins] = useState<AdminAccountRecord[]>(() => adminStore.getAdminAccounts());
 
-  const admins = adminStore.getAdminAccounts();
+  useEffect(() => {
+    const updateAdmins = () => setAdmins(adminStore.getAdminAccounts());
+    updateAdmins();
+    return adminStore.subscribe(updateAdmins);
+  }, []);
 
   const filteredAdmins = admins.filter(
     (a) =>
@@ -37,11 +42,13 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({ darkMode }) =>
   const handleToggleStatus = (admin: AdminAccountRecord) => {
     const newStatus = admin.status === 'Active' ? 'Inactive' : 'Active';
     adminStore.saveAdminAccount({ ...admin, status: newStatus });
+    setAdmins(adminStore.getAdminAccounts());
   };
 
   const handleDelete = (id: string) => {
     if (confirm('Are you sure you want to delete this administrative account?')) {
       adminStore.deleteAdminAccount(id);
+      setAdmins(adminStore.getAdminAccounts());
     }
   };
 

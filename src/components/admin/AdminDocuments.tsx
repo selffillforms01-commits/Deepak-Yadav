@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Search,
@@ -26,8 +26,13 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ darkMode }) => {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [previewDoc, setPreviewDoc] = useState<AdminDocumentRecord | null>(null);
+  const [documents, setDocuments] = useState<AdminDocumentRecord[]>(() => adminStore.getDocuments());
 
-  const documents = adminStore.getDocuments();
+  useEffect(() => {
+    const updateDocs = () => setDocuments(adminStore.getDocuments());
+    updateDocs();
+    return adminStore.subscribe(updateDocs);
+  }, []);
 
   const categories: { label: string; value: string; icon: React.ReactNode }[] = [
     { label: 'All Documents', value: 'All', icon: <FileText className="w-3.5 h-3.5" /> },
@@ -51,6 +56,10 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ darkMode }) => {
   const handleDelete = (id: string) => {
     if (confirm('Are you sure you want to delete this document from repository?')) {
       adminStore.deleteDocument(id);
+      setDocuments(adminStore.getDocuments());
+      if (previewDoc?.id === id) {
+        setPreviewDoc(null);
+      }
     }
   };
 

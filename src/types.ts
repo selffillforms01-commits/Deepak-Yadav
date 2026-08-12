@@ -145,6 +145,8 @@ export interface UserProfile {
   degreeSemesterNumber?: string;
   degreeRollNumber?: string;
   degreeRegNumber?: string;
+  degreeTotalMarks?: string;
+  degreeSecuredMarks?: string;
   degreeSgpaCgpa?: string;
   degreeEquivalentPercentage?: string;
   degreePassingYear?: string;
@@ -156,6 +158,8 @@ export interface UserProfile {
   diplomaBoardUniversity?: string;
   diplomaRollNumber?: string;
   diplomaPassingYear?: string;
+  diplomaTotalMarks?: string;
+  diplomaSecuredMarks?: string;
   diplomaPercentage?: string;
   diplomaCertNumber?: string;
 
@@ -165,6 +169,8 @@ export interface UserProfile {
   pgUniversityName?: string;
   pgRollNumber?: string;
   pgPassingYear?: string;
+  pgTotalMarks?: string;
+  pgSecuredMarks?: string;
   pgPercentage?: string;
   pgCertNumber?: string;
 

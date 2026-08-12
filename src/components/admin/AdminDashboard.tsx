@@ -18,7 +18,10 @@ import {
   ShieldCheck,
   FilePlus,
   Send,
-  Download
+  Download,
+  Calendar,
+  RotateCcw,
+  Filter
 } from 'lucide-react';
 import { adminStore } from './adminStore';
 import { AdminTab } from './AdminTypes';
@@ -38,6 +41,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [notifications, setNotifications] = React.useState(() => adminStore.getNotifications());
   const [logs, setLogs] = React.useState(() => adminStore.getLogs());
 
+  // Date-to-Date Filter State
+  const [startDate, setStartDate] = React.useState<string>('');
+  const [endDate, setEndDate] = React.useState<string>('');
+  const [activePreset, setActivePreset] = React.useState<string>('all');
+
   React.useEffect(() => {
     const handleUpdate = () => {
       setUsers(adminStore.getUsers());
@@ -51,17 +59,82 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => unsubscribe();
   }, []);
 
-  const activeUsersCount = users.filter((u) => u.status === 'Active').length;
-  const pendingFormsCount = forms.filter((f) => f.status === 'Pending' || f.status === 'Under Review').length;
-  const approvedFormsCount = forms.filter((f) => f.status === 'Approved').length;
-  const rejectedFormsCount = forms.filter((f) => f.status === 'Rejected').length;
+  const handlePreset = (preset: 'all' | 'today' | 'yesterday' | '7days' | '30days' | 'thisMonth') => {
+    setActivePreset(preset);
+    const now = new Date();
+    const formatDate = (d: Date) => d.toISOString().split('T')[0];
+
+    if (preset === 'all') {
+      setStartDate('');
+      setEndDate('');
+    } else if (preset === 'today') {
+      const today = formatDate(now);
+      setStartDate(today);
+      setEndDate(today);
+    } else if (preset === 'yesterday') {
+      const yest = new Date(now);
+      yest.setDate(yest.getDate() - 1);
+      const yestStr = formatDate(yest);
+      setStartDate(yestStr);
+      setEndDate(yestStr);
+    } else if (preset === '7days') {
+      const past = new Date(now);
+      past.setDate(past.getDate() - 6);
+      setStartDate(formatDate(past));
+      setEndDate(formatDate(now));
+    } else if (preset === '30days') {
+      const past = new Date(now);
+      past.setDate(past.getDate() - 29);
+      setStartDate(formatDate(past));
+      setEndDate(formatDate(now));
+    } else if (preset === 'thisMonth') {
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      setStartDate(formatDate(startOfMonth));
+      setEndDate(formatDate(now));
+    }
+  };
+
+  const isDateInRange = (dateStr?: string) => {
+    if (!startDate && !endDate) return true;
+    if (!dateStr) return false;
+
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return true;
+
+    if (startDate) {
+      const start = new Date(`${startDate}T00:00:00`);
+      if (d < start) return false;
+    }
+    if (endDate) {
+      const end = new Date(`${endDate}T23:59:59.999`);
+      if (d > end) return false;
+    }
+    return true;
+  };
+
+  const filteredUsers = React.useMemo(() => {
+    return users.filter((u) => isDateInRange(u.registrationDate || u.lastLogin));
+  }, [users, startDate, endDate]);
+
+  const filteredForms = React.useMemo(() => {
+    return forms.filter((f) => isDateInRange(f.submissionDate));
+  }, [forms, startDate, endDate]);
+
+  const filteredServices = React.useMemo(() => {
+    return services.filter((s) => isDateInRange(s.createdDate));
+  }, [services, startDate, endDate]);
+
+  const activeUsersCount = filteredUsers.filter((u) => u.status === 'Active').length;
+  const pendingFormsCount = filteredForms.filter((f) => f.status === 'Pending' || f.status === 'Under Review').length;
+  const approvedFormsCount = filteredForms.filter((f) => f.status === 'Approved').length;
+  const rejectedFormsCount = filteredForms.filter((f) => f.status === 'Rejected').length;
 
   // Modern Stat Cards Data
   const stats = [
     {
       title: 'Total Users',
-      count: users.length,
-      trend: users.length > 0 ? '+100% real' : '0%',
+      count: filteredUsers.length,
+      trend: users.length > 0 ? `${Math.round((filteredUsers.length / (users.length || 1)) * 100)}% of total` : '0%',
       icon: <Users className="w-5 h-5 text-blue-400" />,
       color: 'from-blue-500/20 to-indigo-500/10 border-blue-500/30 text-blue-400',
       badgeBg: 'bg-blue-500/20 text-blue-300',
@@ -69,8 +142,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
     {
       title: 'Total Services',
-      count: services.length,
-      trend: services.length > 0 ? 'Active' : 'Configure',
+      count: filteredServices.length,
+      trend: services.length > 0 ? `${filteredServices.length} active` : '0',
       icon: <Wrench className="w-5 h-5 text-amber-400" />,
       color: 'from-amber-500/20 to-yellow-500/10 border-amber-500/30 text-amber-400',
       badgeBg: 'bg-amber-500/20 text-amber-300',
@@ -78,8 +151,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
     {
       title: 'Total Forms Submitted',
-      count: forms.length,
-      trend: forms.length > 0 ? 'Live Applications' : '0',
+      count: filteredForms.length,
+      trend: forms.length > 0 ? `${filteredForms.length} applications` : '0',
       icon: <ClipboardList className="w-5 h-5 text-cyan-400" />,
       color: 'from-cyan-500/20 to-teal-500/10 border-cyan-500/30 text-cyan-400',
       badgeBg: 'bg-cyan-500/20 text-cyan-300',
@@ -97,7 +170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       title: 'Approved Requests',
       count: approvedFormsCount,
-      trend: forms.length > 0 ? `${Math.round((approvedFormsCount / (forms.length || 1)) * 100)}%` : '0%',
+      trend: filteredForms.length > 0 ? `${Math.round((approvedFormsCount / (filteredForms.length || 1)) * 100)}%` : '0%',
       icon: <CheckCircle2 className="w-5 h-5 text-emerald-400" />,
       color: 'from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-400',
       badgeBg: 'bg-emerald-500/20 text-emerald-300',
@@ -106,7 +179,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       title: 'Rejected Requests',
       count: rejectedFormsCount,
-      trend: forms.length > 0 ? `${Math.round((rejectedFormsCount / (forms.length || 1)) * 100)}%` : '0%',
+      trend: filteredForms.length > 0 ? `${Math.round((rejectedFormsCount / (filteredForms.length || 1)) * 100)}%` : '0%',
       icon: <XCircle className="w-5 h-5 text-rose-400" />,
       color: 'from-rose-500/20 to-red-500/10 border-rose-500/30 text-rose-400',
       badgeBg: 'bg-rose-500/20 text-rose-300',
@@ -115,7 +188,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       title: 'Active Users',
       count: activeUsersCount,
-      trend: users.length > 0 ? `${Math.round((activeUsersCount / (users.length || 1)) * 100)}%` : '0%',
+      trend: filteredUsers.length > 0 ? `${Math.round((activeUsersCount / (filteredUsers.length || 1)) * 100)}%` : '0%',
       icon: <Activity className="w-5 h-5 text-indigo-400" />,
       color: 'from-indigo-500/20 to-blue-500/10 border-indigo-500/30 text-indigo-400',
       badgeBg: 'bg-indigo-500/20 text-indigo-300',
@@ -148,6 +221,137 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Decorative background glow */}
         <div className="absolute top-0 right-0 -mt-12 -mr-12 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+      </div>
+
+      {/* Date-to-Date Analytics & Document Filter Bar */}
+      <div
+        className={`p-4 sm:p-5 rounded-2xl border shadow-md space-y-3 transition-colors ${
+          darkMode ? 'bg-[#0B132B] border-slate-800' : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-700/30">
+          <div className="flex items-center gap-2 text-slate-100 font-extrabold text-xs tracking-wider uppercase">
+            <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <span>DATE TO DATE FILTER & AUDIT TRAIL</span>
+            {(startDate || endDate) && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-400/20 text-amber-300 font-bold border border-amber-400/30 animate-pulse">
+                Filter Active
+              </span>
+            )}
+          </div>
+
+          {/* Preset Buttons */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              onClick={() => handlePreset('all')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === 'all'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              All Time
+            </button>
+            <button
+              onClick={() => handlePreset('today')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === 'today'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              Today
+            </button>
+            <button
+              onClick={() => handlePreset('yesterday')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === 'yesterday'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              Yesterday
+            </button>
+            <button
+              onClick={() => handlePreset('7days')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === '7days'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              Last 7 Days
+            </button>
+            <button
+              onClick={() => handlePreset('30days')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === '30days'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              Last 30 Days
+            </button>
+            <button
+              onClick={() => handlePreset('thisMonth')}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                activePreset === 'thisMonth'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              This Month
+            </button>
+          </div>
+        </div>
+
+        {/* Custom Start / End Date Pickers */}
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex items-center gap-2 bg-slate-900/60 p-2 rounded-xl border border-slate-800">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">From Date:</span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setActivePreset('custom');
+              }}
+              className="bg-transparent text-slate-100 font-bold focus:outline-none cursor-pointer"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 bg-slate-900/60 p-2 rounded-xl border border-slate-800">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">To Date:</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setActivePreset('custom');
+              }}
+              className="bg-transparent text-slate-100 font-bold focus:outline-none cursor-pointer"
+            />
+          </div>
+
+          {(startDate || endDate) && (
+            <button
+              onClick={() => handlePreset('all')}
+              className="px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear Filter</span>
+            </button>
+          )}
+
+          <div className="ml-auto text-slate-300 text-[11px] font-semibold flex items-center gap-2 bg-slate-800/50 px-3 py-1.5 rounded-xl border border-slate-700/50">
+            <Filter className="w-3.5 h-3.5 text-amber-400" />
+            <span>
+              Showing <strong className="text-amber-400">{filteredForms.length}</strong> submitted form(s) & <strong className="text-blue-400">{filteredUsers.length}</strong> user(s)
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Grid of 8 Metric Cards */}
@@ -210,17 +414,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            {users.length === 0 ? (
+            {filteredUsers.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400 space-y-2 border border-dashed border-slate-800 rounded-xl p-6">
                 <Users className="w-8 h-8 text-slate-600 mx-auto" />
-                <p className="font-bold text-slate-300 text-sm">No Users Found</p>
+                <p className="font-bold text-slate-300 text-sm">No Users Found for Selected Range</p>
                 <p className="max-w-xs mx-auto text-slate-400">
-                  There are no registered citizen users in the database. When users register or log in on the citizen portal, they will appear here automatically.
+                  There are no registered citizen users matching the selected date criteria. Try adjusting or clearing the date filter.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
-                {users.slice(0, 5).map((u) => (
+                {filteredUsers.slice(0, 5).map((u) => (
                   <div
                     key={u.id}
                     className={`p-3.5 rounded-xl border flex items-center justify-between text-xs transition-colors ${

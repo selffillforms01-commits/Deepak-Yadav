@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getAnalytics, isSupported } from 'firebase/analytics';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -8,10 +8,24 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
 const auth = getAuth(app);
-const db = (firebaseConfig.firestoreDatabaseId && 
-            firebaseConfig.firestoreDatabaseId !== '(default)')
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+
+const targetDbId =
+  (firebaseConfig as any).firestoreDatabaseId && (firebaseConfig as any).firestoreDatabaseId !== '(default)'
+    ? (firebaseConfig as any).firestoreDatabaseId
+    : (firebaseConfig as any).databaseId && (firebaseConfig as any).databaseId !== '(default)'
+    ? (firebaseConfig as any).databaseId
+    : undefined;
+
+let db: any;
+try {
+  if (targetDbId) {
+    db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, targetDbId);
+  } else {
+    db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  }
+} catch (e) {
+  db = targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
+}
 const storageBucket = firebaseConfig.storageBucket
   ? (firebaseConfig.storageBucket.startsWith('gs://') ? firebaseConfig.storageBucket : `gs://${firebaseConfig.storageBucket}`)
   : undefined;

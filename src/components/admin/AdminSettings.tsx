@@ -203,7 +203,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ darkMode, onLogoCh
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-                  Dedicated settings page for API keys, secret credentials, webhooks, and third-party integration parameters.
+                  Dedicated settings page to configure Razorpay Gateway, Gemini AI Key, and Resend Email Service Keys dynamically without touching source code.
                 </p>
               </div>
             </div>
